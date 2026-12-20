@@ -19,7 +19,7 @@ RUN go build -trimpath -ldflags="-s -w -X main.version=${APP_VERSION}" \
 
 FROM alpine AS api
 
-RUN apk add ca-certificates
+RUN apk add --no-cache ca-certificates
 
 WORKDIR /app
 COPY --from=build /app/build/ /app/

@@ -20,11 +20,15 @@ func (m AutoSchemaMixin) Fields() []ent.Field {
 			entgql.OrderField("ID"),
 			entgql.Skip(entgql.SkipMutationCreateInput, entgql.SkipMutationUpdateInput),
 		),
-		field.Time("created_at").Default(time.Now).Immutable().Annotations(
+		// utcNow, not time.Now: the service hands out instants in UTC, and a
+		// freshly created row is returned from memory rather than read back
+		// from Postgres, so a server running in another zone would answer in
+		// that zone.
+		field.Time("created_at").Default(utcNow).Immutable().Annotations(
 			entgql.OrderField("CREATED_AT"),
 			entgql.Skip(entgql.SkipMutationCreateInput, entgql.SkipMutationUpdateInput),
 		),
-		field.Time("updated_at").Default(time.Now).UpdateDefault(time.Now).Annotations(
+		field.Time("updated_at").Default(utcNow).UpdateDefault(utcNow).Annotations(
 			entgql.OrderField("UPDATED_AT"),
 			entgql.Skip(entgql.SkipMutationCreateInput, entgql.SkipMutationUpdateInput),
 		),
@@ -66,3 +70,6 @@ func (m AutoSchemaMixin) Annotations() []schema.Annotation {
 		),
 	}
 }
+
+// utcNow is time.Now in UTC.
+func utcNow() time.Time { return time.Now().UTC() }

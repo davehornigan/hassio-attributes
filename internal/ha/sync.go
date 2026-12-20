@@ -33,7 +33,8 @@ func (s *Syncer) SyncOnce(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("fetch persons: %w", err)
 	}
 
-	now := time.Now()
+	// UTC: every instant this service stores and hands out is UTC.
+	now := time.Now().UTC()
 	var touched int
 	for _, p := range persons {
 		existing, err := s.db.User.Query().Where(user.ExternalID(p.UserID)).Only(ctx)

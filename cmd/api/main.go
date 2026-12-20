@@ -7,6 +7,7 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/adaptor"
 	"github.com/gofiber/fiber/v2/middleware/healthcheck"
 	"os"
+	"time"
 
 	"github.com/99designs/gqlgen/graphql"
 	"github.com/99designs/gqlgen/graphql/handler"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/graph"
+	"github.com/davehornigan/hassio-attributes/internal/attrs"
 	"github.com/davehornigan/hassio-attributes/internal/ha"
 	mqttpub "github.com/davehornigan/hassio-attributes/internal/mqtt"
 )
@@ -57,6 +59,10 @@ func main() {
 		log.WithError(err).Fatal("failed to connect to database")
 	}
 	defer client.Close()
+
+	// Every clock is stored in UTC, whichever zone it arrived in. Registered
+	// before anything else so no write path can bypass it.
+	client.Attribute.Use(attrs.NormalizeHook())
 
 	if err := client.Schema.Create(context.Background()); err != nil {
 		log.WithError(err).Fatal("failed creating schema")
@@ -127,7 +133,12 @@ func main() {
 	app.Use(healthcheck.New())
 
 	app.Get("/version", func(c *fiber.Ctx) error {
-		return c.JSON(fiber.Map{"version": version})
+		// now is UTC, like every instant this service hands out. It is here
+		// so a clock that has drifted can be spotted from outside.
+		return c.JSON(fiber.Map{
+			"version": version,
+			"now":     time.Now().UTC().Format(time.RFC3339),
+		})
 	})
 
 	// GraphQL handler

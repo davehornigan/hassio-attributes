@@ -116,6 +116,19 @@ func envelope(a *ent.Attribute) ([]byte, error) {
 	switch resolveKind(a) {
 	case kindTime:
 		out[keyValue] = a.JSONValue[keyTime]
+		// A read-only time becomes a sensor, and the one device class that
+		// renders a time of day there is timestamp, which needs a full
+		// datetime. Point it at today, in UTC: Home Assistant renders it in
+		// the zone the house is set to, which is where that knowledge belongs.
+		// A writable time stays a bare clock, which is what the time platform
+		// accepts.
+		if !a.Writable {
+			if clock, ok := a.JSONValue[keyTime].(string); ok {
+				if ts, ok := todayAt(clock, time.Now().UTC()); ok {
+					out[keyValue] = ts
+				}
+			}
+		}
 	case kindJSON:
 		out[keyValue] = "object"
 	default:
@@ -176,4 +189,24 @@ func applyCommand(a *ent.Attribute, payload []byte) (map[string]interface{}, err
 		return nil, fmt.Errorf("attribute is not writable over MQTT")
 	}
 	return next, nil
+}
+
+// todayAt turns a stored time of day into the moment it refers to on now's
+// date. Stored times are UTC, like every other instant this service keeps, and
+// a clock that carries an offset is converted on the way in, not here.
+func todayAt(clock string, now time.Time) (string, bool) {
+	var t time.Time
+	var err error
+	for _, layout := range []string{"15:04:05", "15:04"} {
+		t, err = time.Parse(layout, clock)
+		if err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return "", false
+	}
+	at := time.Date(now.Year(), now.Month(), now.Day(),
+		t.Hour(), t.Minute(), t.Second(), 0, now.Location())
+	return at.Format(time.RFC3339), true
 }

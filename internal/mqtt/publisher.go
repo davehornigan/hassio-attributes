@@ -24,10 +24,13 @@ import (
 // availability topic, so a second instance dying would mark every entity
 // unavailable while the first is still running.
 type Publisher struct {
-	db     *ent.Client
-	raw    *sql.DB
-	dsn    string
-	cfg    config.MqttConfig
+	db  *ent.Client
+	raw *sql.DB
+	dsn string
+	cfg config.MqttConfig
+	// loc is the house's zone, used to render a read-only time attribute as
+	// the moment it refers to today.
+	loc    *time.Location
 	topics topics
 	names  map[string]string
 	slugs  map[string]string
@@ -114,6 +117,9 @@ func (p *Publisher) Run(ctx context.Context) error {
 	go p.listen(ctx, p.dsn)
 	// Safety net for a notification that was lost while reconnecting.
 	go p.periodicReconcile(ctx)
+	// A read-only time is published as a moment on today's date, so it has to
+	// be rewritten once the date changes.
+	go p.midnightReconcile(ctx)
 
 	<-ctx.Done()
 
@@ -249,6 +255,29 @@ func (p *Publisher) periodicReconcile(ctx context.Context) {
 		case <-ticker.C:
 			if err := p.Reconcile(ctx); err != nil {
 				p.log.WithError(err).Warn("mqtt: periodic reconcile failed")
+			}
+		}
+	}
+}
+
+// midnightReconcile republishes everything shortly after midnight UTC.
+// Without it a read-only time attribute keeps pointing at yesterday: its state
+// is retained, and nothing else would touch it until the value itself changes.
+func (p *Publisher) midnightReconcile(ctx context.Context) {
+	for {
+		now := time.Now().UTC()
+		// Half a minute past, so a clock that is slightly ahead still lands on
+		// the new date.
+		next := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 30, 0, time.UTC).
+			AddDate(0, 0, 1)
+		timer := time.NewTimer(time.Until(next))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+			if err := p.Reconcile(ctx); err != nil {
+				p.log.WithError(err).Warn("mqtt: midnight reconcile failed")
 			}
 		}
 	}
