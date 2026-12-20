@@ -31,11 +31,15 @@ func entityName(attrName string) string {
 
 // buildDiscovery renders the config payload for one attribute and reports the
 // component it belongs to, which decides the discovery topic.
-// objectID is the entity id suffix Home Assistant should use. Without it HA
-// derives one from the device and entity names, which does not survive a
-// device being renamed and does not match the entities these attributes
-// replace.
-func objectID(userSlug string, a *ent.Attribute) string {
+// defaultEntityID is the entity id Home Assistant should use when it first
+// registers the entity. It must be a full id, domain included.
+//
+// Not object_id: Home Assistant deprecated that key and stopped honouring it,
+// so a payload carrying it gets an id built from the device and entity names
+// instead -- switch.dave_hornigan_sick_leave rather than the
+// switch.dave_sick_leave the dashboards reference. Honoured on creation only:
+// once the id is in the registry, changing this does nothing.
+func defaultEntityID(c Component, userSlug string, a *ent.Attribute) string {
 	if userSlug == "" {
 		return ""
 	}
@@ -43,7 +47,7 @@ func objectID(userSlug string, a *ent.Attribute) string {
 	if name == "" {
 		name = a.AttributeName
 	}
-	return userSlug + "_" + name
+	return string(c) + "." + userSlug + "_" + name
 }
 
 func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Component, map[string]interface{}) {
@@ -81,8 +85,8 @@ func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Co
 		},
 	}
 
-	if oid := objectID(userSlug, a); oid != "" {
-		cfg["object_id"] = oid
+	if id := defaultEntityID(c, userSlug, a); id != "" {
+		cfg["default_entity_id"] = id
 	}
 	if a.Icon != "" {
 		cfg["icon"] = a.Icon

@@ -7,38 +7,51 @@ import (
 )
 
 // Home Assistant builds an entity id from the device and entity names unless
-// the discovery payload carries object_id. Dashboards and templates reference
-// those ids, so the ones we publish must match the entities we replace.
-func TestObjectIDMatchesTheEntitiesWeReplace(t *testing.T) {
+// the discovery payload carries default_entity_id. Dashboards and templates
+// reference those ids, so the ones we publish must match the entities we
+// replace. object_id used to do this and is no longer honoured, which is why
+// the first attempt landed on switch.dave_hornigan_sick_leave.
+func TestDefaultEntityIDMatchesTheEntitiesWeReplace(t *testing.T) {
 	cases := []struct {
-		name     string
-		slug     string
-		attr     *ent.Attribute
-		expected string
+		name      string
+		component Component
+		slug      string
+		attr      *ent.Attribute
+		expected  string
 	}{
 		{
-			name:     "entity id follows the attribute name",
-			slug:     "dave",
-			attr:     &ent.Attribute{AttributeName: "sick_leave"},
-			expected: "dave_sick_leave",
+			name:      "entity id follows the attribute name",
+			component: ComponentSwitch,
+			slug:      "dave",
+			attr:      &ent.Attribute{AttributeName: "sick_leave"},
+			expected:  "switch.dave_sick_leave",
 		},
 		{
-			name:     "entity_slug wins when the name never matched",
-			slug:     "dave",
-			attr:     &ent.Attribute{AttributeName: "automation_disabled", EntitySlug: "automations_disabled"},
-			expected: "dave_automations_disabled",
+			name:      "entity_slug wins when the name never matched",
+			component: ComponentSwitch,
+			slug:      "dave",
+			attr:      &ent.Attribute{AttributeName: "automation_disabled", EntitySlug: "automations_disabled"},
+			expected:  "switch.dave_automations_disabled",
 		},
 		{
-			name:     "no slug yet: let Home Assistant choose, as before",
-			slug:     "",
-			attr:     &ent.Attribute{AttributeName: "sick_leave"},
-			expected: "",
+			name:      "the domain follows the component",
+			component: ComponentSensor,
+			slug:      "dave",
+			attr:      &ent.Attribute{AttributeName: "benefit_money"},
+			expected:  "sensor.dave_benefit_money",
+		},
+		{
+			name:      "no slug yet: let Home Assistant choose, as before",
+			component: ComponentSwitch,
+			slug:      "",
+			attr:      &ent.Attribute{AttributeName: "sick_leave"},
+			expected:  "",
 		},
 	}
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := objectID(c.slug, c.attr); got != c.expected {
+			if got := defaultEntityID(c.component, c.slug, c.attr); got != c.expected {
 				t.Fatalf("want %q, got %q", c.expected, got)
 			}
 		})
