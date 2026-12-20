@@ -61,29 +61,31 @@ func TestDefaultEntityIDMatchesTheEntitiesWeReplace(t *testing.T) {
 // The name shown in Home Assistant is derived from the attribute name unless
 // the attribute carries one of its own.
 func TestDisplayNameOverridesTheDerivedName(t *testing.T) {
-	t.Run("derived from the attribute name, in title case", func(t *testing.T) {
+	// Only the attribute's part belongs here: Home Assistant prepends the
+	// device name itself and cannot be told not to, so repeating the person
+	// would render as "Alice Alice - Lights Out Time".
+	t.Run("derived from the attribute name, every word capitalised", func(t *testing.T) {
 		a := &ent.Attribute{UserID: "u", AttributeName: "lights_out_time", Writable: true}
 		_, cfg := buildDiscovery(a, "Alice", "alice", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
-		if cfg["name"] != "Alice - Lights Out Time" {
-			t.Errorf("want the person and every word capitalised, got %v", cfg["name"])
+		if cfg["name"] != "Lights Out Time" {
+			t.Errorf("want the attribute alone in title case, got %v", cfg["name"])
 		}
 	})
 
-	t.Run("display_name replaces the derived part only", func(t *testing.T) {
+	t.Run("display_name wins", func(t *testing.T) {
 		a := &ent.Attribute{UserID: "u", AttributeName: "sick_leave", DisplayName: "Болеет", Writable: true}
 		_, cfg := buildDiscovery(a, "Dave Hornigan", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
-		if cfg["name"] != "Dave Hornigan - Болеет" {
-			t.Errorf("want the person kept, got %v", cfg["name"])
+		if cfg["name"] != "Болеет" {
+			t.Errorf("want the display name alone, got %v", cfg["name"])
 		}
 	})
 
-	// The name already carries the person, so Home Assistant must not add the
-	// device name on top of it.
-	t.Run("home assistant does not prepend the device", func(t *testing.T) {
+	// Sending it is pointless and misleading: MqttEntity hardcodes it.
+	t.Run("has_entity_name is not sent", func(t *testing.T) {
 		a := &ent.Attribute{UserID: "u", AttributeName: "sick_leave", Writable: true}
 		_, cfg := buildDiscovery(a, "Dave Hornigan", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
-		if cfg["has_entity_name"] != false {
-			t.Errorf("has_entity_name must be false, got %v", cfg["has_entity_name"])
+		if _, ok := cfg["has_entity_name"]; ok {
+			t.Errorf("home assistant ignores it, do not send it: %v", cfg["has_entity_name"])
 		}
 	})
 }

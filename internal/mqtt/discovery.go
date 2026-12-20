@@ -74,22 +74,17 @@ func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Co
 		valueTemplate = "{{ today_at(value_json.time).isoformat() }}"
 	}
 
-	// The full name is ours, not Home Assistant's: with has_entity_name it
-	// would join the device and the entity with a space, and these entities
-	// have read "<Person> - <Attribute>" since long before MQTT.
+	// The attribute's part only. Home Assistant puts the device name in front
+	// of it, and that cannot be turned off: MqttEntity sets
+	// _attr_has_entity_name = True in the class body, with no discovery option
+	// to override it. Spelling the person here produced "Alice Alice - Lunch".
 	name := a.DisplayName
 	if name == "" {
 		name = entityName(a.AttributeName)
 	}
-	if deviceName != "" {
-		name = deviceName + " - " + name
-	}
 
 	cfg := map[string]interface{}{
-		"name": name,
-		// The name above already carries the person, so Home Assistant must
-		// not prepend the device name again.
-		"has_entity_name":          false,
+		"name":                     name,
 		"unique_id":                uniqueID(a.UserID, a.AttributeName),
 		"state_topic":              stateTopic,
 		"value_template":           valueTemplate,
