@@ -11,7 +11,11 @@ RUN go mod download
 COPY . /app/
 RUN go generate .
 
-RUN go build -o /app/build/api /app/cmd/api/main.go
+# Release tag baked into the binary (main.version), exposed on /version.
+ARG APP_VERSION=dev
+
+RUN go build -trimpath -ldflags="-s -w -X main.version=${APP_VERSION}" \
+    -o /app/build/api /app/cmd/api/main.go
 
 FROM alpine AS api
 

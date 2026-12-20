@@ -26,6 +26,10 @@ import (
 	mqttpub "github.com/davehornigan/hassio-attributes/internal/mqtt"
 )
 
+// version is the release tag, injected at build time with
+// -ldflags "-X main.version=..."; "dev" in a local build.
+var version = "dev"
+
 var (
 	dbCfg   config.DatabaseConfig
 	mqttCfg config.MqttConfig
@@ -120,6 +124,10 @@ func main() {
 
 	app.Use(healthcheck.New())
 
+	app.Get("/version", func(c *fiber.Ctx) error {
+		return c.JSON(fiber.Map{"version": version})
+	})
+
 	// GraphQL handler
 	srv := handler.NewDefaultServer(graph.NewExecutableSchema(graph.Config{
 		Resolvers: &graph.Resolver{Client: client},
@@ -139,7 +147,8 @@ func main() {
 	// Playground lives on its own path: the root is reserved for the frontend.
 	app.Get("/playground", adaptor.HTTPHandler(playground.Handler("GraphQL", "/query")))
 
-	log.WithField("port", srvCfg.Port).Info("🚀 API ready (playground: /playground)")
+	log.WithFields(logrus.Fields{"port": srvCfg.Port, "version": version}).
+		Info("🚀 API ready (playground: /playground)")
 	if err := app.Listen(fmt.Sprintf(":%d", srvCfg.Port)); err != nil {
 		log.WithError(err).Fatal("server exited with error")
 	}
