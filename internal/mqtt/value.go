@@ -121,6 +121,14 @@ func envelope(a *ent.Attribute) ([]byte, error) {
 	default:
 		out[keyValue] = a.JSONValue[keyValue]
 	}
+	// The row's own id travels with the state. Home Assistant exposes the
+	// envelope as the entity's attributes, so a script can mutate the
+	// attribute straight away instead of decoding a global id out of the
+	// REST sensor. Written after the value keys: an attribute that happens
+	// to carry "id" of its own loses it here, not in the database.
+	out["id"] = a.ID.String()
+	out["attribute_name"] = a.AttributeName
+	out["user_id"] = a.UserID
 	out["updated_at"] = a.UpdatedAt.UTC().Format(time.RFC3339)
 	return json.Marshal(out)
 }

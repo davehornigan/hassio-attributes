@@ -1,6 +1,13 @@
 type Mutation {
     createAttribute(input: CreateAttributeInput!): Attribute!
     updateAttribute(id: ID!, input: UpdateAttributeInput!): Attribute!
+    """
+    Adds delta to a numeric attribute and returns it, in one transaction.
+    Not updateAttribute: that one writes a value, this one changes the value
+    that is there. Reading, adding and writing from a Home Assistant script
+    leaves a window where two rewards in the same second lose one of them.
+    """
+    adjustAttribute(input: AdjustAttributeInput!): Attribute!
     """Removes an attribute and retracts its Home Assistant entity."""
     deleteAttribute(id: ID!): Attribute!
     """Pulls the people from Home Assistant into the users table right now."""
@@ -18,4 +25,17 @@ type SyncUsersResult {
     users: Int!
     """Whether the publisher was asked to republish discovery afterwards."""
     republished: Boolean!
+}
+
+"""Which attribute to adjust, and by how much."""
+input AdjustAttributeInput {
+    """Home Assistant user id the attribute belongs to."""
+    userID: String!
+    attributeName: String!
+    """Negative to subtract."""
+    delta: Float!
+    """Clamp the result from below, e.g. 0 so a balance never goes negative."""
+    min: Float
+    """Clamp the result from above."""
+    max: Float
 }

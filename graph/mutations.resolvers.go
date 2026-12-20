@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/davehornigan/hassio-attributes/ent"
+	"github.com/davehornigan/hassio-attributes/ent/attribute"
 	"github.com/davehornigan/hassio-attributes/internal/helpers"
 )
 
@@ -27,6 +28,56 @@ func (r *mutationResolver) UpdateAttribute(ctx context.Context, id string, input
 	// added for MQTT exposure. Listing them by hand meant a new field was
 	// silently ignored by this mutation.
 	return r.Client.Attribute.UpdateOneID(*uid).SetInput(input).Save(ctx)
+}
+
+// AdjustAttribute is the resolver for the adjustAttribute field.
+func (r *mutationResolver) AdjustAttribute(ctx context.Context, input AdjustAttributeInput) (*ent.Attribute, error) {
+	tx, err := r.Client.Tx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		// Rollback is a no-op once the transaction is committed.
+		_ = tx.Rollback()
+	}()
+
+	// ForUpdate holds the row until the new value is written, so two rewards
+	// landing together add up instead of one overwriting the other.
+	current, err := tx.Attribute.Query().
+		Where(attribute.UserID(input.UserID), attribute.AttributeName(input.AttributeName)).
+		ForUpdate().
+		Only(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	value, err := numericValue(current.JSONValue)
+	if err != nil {
+		return nil, fmt.Errorf("%s of %s: %w", input.AttributeName, input.UserID, err)
+	}
+
+	value += input.Delta
+	if input.Min != nil && value < *input.Min {
+		value = *input.Min
+	}
+	if input.Max != nil && value > *input.Max {
+		value = *input.Max
+	}
+
+	next := make(map[string]interface{}, len(current.JSONValue)+1)
+	for k, v := range current.JSONValue {
+		next[k] = v
+	}
+	next["value"] = storeNumber(value)
+
+	updated, err := tx.Attribute.UpdateOneID(current.ID).SetJSONValue(next).Save(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return updated, nil
 }
 
 // DeleteAttribute is the resolver for the deleteAttribute field.
