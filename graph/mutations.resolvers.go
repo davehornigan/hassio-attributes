@@ -28,6 +28,25 @@ func (r *mutationResolver) UpdateAttribute(ctx context.Context, id string, input
 	return r.Client.Attribute.UpdateOneID(*uid).SetInput(input).Save(ctx)
 }
 
+// DeleteAttribute is the resolver for the deleteAttribute field.
+func (r *mutationResolver) DeleteAttribute(ctx context.Context, id string) (*ent.Attribute, error) {
+	uid, err := helpers.UUIDFromString(id)
+	if err != nil {
+		return nil, err
+	}
+
+	// Read it first: once the row is gone there is nothing left to return,
+	// and the caller wants to know what was removed.
+	deleted, err := r.Client.Attribute.Get(ctx, *uid)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.Client.Attribute.DeleteOneID(*uid).Exec(ctx); err != nil {
+		return nil, err
+	}
+	return deleted, nil
+}
+
 // CreateUser is the resolver for the createUser field.
 func (r *mutationResolver) CreateUser(ctx context.Context, input ent.CreateUserInput) (*ent.User, error) {
 	return ent.FromContext(ctx).User.Create().SetInput(input).Save(ctx)

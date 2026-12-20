@@ -1,6 +1,8 @@
 type Mutation {
     createAttribute(input: CreateAttributeInput!): Attribute!
     updateAttribute(id: ID!, input: UpdateAttributeInput!): Attribute!
+    """Removes an attribute and retracts its Home Assistant entity."""
+    deleteAttribute(id: ID!): Attribute!
     createUser(input: CreateUserInput!): User!
     updateUser(id: ID!, input: UpdateUserInput!): User!
 }
