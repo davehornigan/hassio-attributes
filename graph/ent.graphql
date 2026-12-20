@@ -7,6 +7,16 @@ type Attribute implements Node {
   userID: String!
   attributeName: String!
   jsonValue: Map!
+  valueType: AttributeValueType!
+  exposed: Boolean!
+  writable: Boolean!
+  unit: String
+  deviceClass: String
+  stateClass: String
+  icon: String
+  valueMin: Float
+  valueMax: Float
+  valueStep: Float
 }
 """
 A connection to a list of items.
@@ -60,6 +70,20 @@ enum AttributeOrderField {
   UPDATED_AT
   USER_ID
   ATTRIBUTE_NAME
+  VALUE_TYPE
+  EXPOSED
+  WRITABLE
+}
+"""
+AttributeValueType is enum for the field value_type
+"""
+enum AttributeValueType @goModel(model: "github.com/davehornigan/hassio-attributes/ent/attribute.ValueType") {
+  auto
+  string
+  number
+  bool
+  time
+  json
 }
 """
 AttributeWhereInput is used for filtering Attribute objects.
@@ -134,6 +158,134 @@ input AttributeWhereInput {
   attributeNameHasSuffix: String
   attributeNameEqualFold: String
   attributeNameContainsFold: String
+  """
+  value_type field predicates
+  """
+  valueType: AttributeValueType
+  valueTypeNEQ: AttributeValueType
+  valueTypeIn: [AttributeValueType!]
+  valueTypeNotIn: [AttributeValueType!]
+  """
+  exposed field predicates
+  """
+  exposed: Boolean
+  exposedNEQ: Boolean
+  """
+  writable field predicates
+  """
+  writable: Boolean
+  writableNEQ: Boolean
+  """
+  unit field predicates
+  """
+  unit: String
+  unitNEQ: String
+  unitIn: [String!]
+  unitNotIn: [String!]
+  unitGT: String
+  unitGTE: String
+  unitLT: String
+  unitLTE: String
+  unitContains: String
+  unitHasPrefix: String
+  unitHasSuffix: String
+  unitIsNil: Boolean
+  unitNotNil: Boolean
+  unitEqualFold: String
+  unitContainsFold: String
+  """
+  device_class field predicates
+  """
+  deviceClass: String
+  deviceClassNEQ: String
+  deviceClassIn: [String!]
+  deviceClassNotIn: [String!]
+  deviceClassGT: String
+  deviceClassGTE: String
+  deviceClassLT: String
+  deviceClassLTE: String
+  deviceClassContains: String
+  deviceClassHasPrefix: String
+  deviceClassHasSuffix: String
+  deviceClassIsNil: Boolean
+  deviceClassNotNil: Boolean
+  deviceClassEqualFold: String
+  deviceClassContainsFold: String
+  """
+  state_class field predicates
+  """
+  stateClass: String
+  stateClassNEQ: String
+  stateClassIn: [String!]
+  stateClassNotIn: [String!]
+  stateClassGT: String
+  stateClassGTE: String
+  stateClassLT: String
+  stateClassLTE: String
+  stateClassContains: String
+  stateClassHasPrefix: String
+  stateClassHasSuffix: String
+  stateClassIsNil: Boolean
+  stateClassNotNil: Boolean
+  stateClassEqualFold: String
+  stateClassContainsFold: String
+  """
+  icon field predicates
+  """
+  icon: String
+  iconNEQ: String
+  iconIn: [String!]
+  iconNotIn: [String!]
+  iconGT: String
+  iconGTE: String
+  iconLT: String
+  iconLTE: String
+  iconContains: String
+  iconHasPrefix: String
+  iconHasSuffix: String
+  iconIsNil: Boolean
+  iconNotNil: Boolean
+  iconEqualFold: String
+  iconContainsFold: String
+  """
+  value_min field predicates
+  """
+  valueMin: Float
+  valueMinNEQ: Float
+  valueMinIn: [Float!]
+  valueMinNotIn: [Float!]
+  valueMinGT: Float
+  valueMinGTE: Float
+  valueMinLT: Float
+  valueMinLTE: Float
+  valueMinIsNil: Boolean
+  valueMinNotNil: Boolean
+  """
+  value_max field predicates
+  """
+  valueMax: Float
+  valueMaxNEQ: Float
+  valueMaxIn: [Float!]
+  valueMaxNotIn: [Float!]
+  valueMaxGT: Float
+  valueMaxGTE: Float
+  valueMaxLT: Float
+  valueMaxLTE: Float
+  valueMaxIsNil: Boolean
+  valueMaxNotNil: Boolean
+  """
+  value_step field predicates
+  """
+  valueStep: Float
+  valueStepNEQ: Float
+  valueStepIn: [Float!]
+  valueStepNotIn: [Float!]
+  valueStepGT: Float
+  valueStepGTE: Float
+  valueStepLT: Float
+  valueStepLTE: Float
+  valueStepIsNil: Boolean
+  valueStepNotNil: Boolean
 }
 """
 CreateAttributeInput is used for create Attribute object.
@@ -143,6 +295,16 @@ input CreateAttributeInput {
   userID: String!
   attributeName: String!
   jsonValue: Map!
+  valueType: AttributeValueType
+  exposed: Boolean
+  writable: Boolean
+  unit: String
+  deviceClass: String
+  stateClass: String
+  icon: String
+  valueMin: Float
+  valueMax: Float
+  valueStep: Float
 }
 """
 CreateUserInput is used for create User object.
@@ -299,6 +461,23 @@ input UpdateAttributeInput {
   userID: String
   attributeName: String
   jsonValue: Map
+  valueType: AttributeValueType
+  exposed: Boolean
+  writable: Boolean
+  unit: String
+  clearUnit: Boolean
+  deviceClass: String
+  clearDeviceClass: Boolean
+  stateClass: String
+  clearStateClass: Boolean
+  icon: String
+  clearIcon: Boolean
+  valueMin: Float
+  clearValueMin: Boolean
+  valueMax: Float
+  clearValueMax: Boolean
+  valueStep: Float
+  clearValueStep: Boolean
 }
 """
 UpdateUserInput is used for update User object.

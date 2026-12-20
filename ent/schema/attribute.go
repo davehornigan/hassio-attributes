@@ -17,6 +17,41 @@ func (Attribute) Fields() []ent.Field {
 		field.String("user_id").NotEmpty().Annotations(entgql.OrderField("USER_ID")),
 		field.String("attribute_name").NotEmpty().Annotations(entgql.OrderField("ATTRIBUTE_NAME")),
 		field.JSON("json_value", map[string]interface{}{}),
+
+		// How the value is published to Home Assistant.
+		//
+		// "auto" keeps the behaviour of every row written before this field
+		// existed: the type is derived from json_value at publish time, which
+		// covers the two shapes in use ({"value": ...} and the time pair).
+		// Setting it explicitly overrides that.
+		field.Enum("value_type").
+			Values("auto", "string", "number", "bool", "time", "json").
+			Default("auto").
+			Annotations(entgql.OrderField("VALUE_TYPE")),
+
+		// Off by default on purpose: the REST poll in packages/people is still
+		// the source of truth, and publishing discovery for an attribute that
+		// already has a template entity would collide over its entity_id.
+		// Flipped per attribute as it is migrated.
+		field.Bool("exposed").
+			Default(false).
+			Annotations(entgql.OrderField("EXPOSED")),
+
+		// Read-only entity unless set. A writable attribute gets a command
+		// topic and a mutable component (switch/number/text).
+		field.Bool("writable").
+			Default(false).
+			Annotations(entgql.OrderField("WRITABLE")),
+
+		// Entity metadata, all optional, passed straight into the discovery
+		// payload when present.
+		field.String("unit").Optional(),
+		field.String("device_class").Optional(),
+		field.String("state_class").Optional(),
+		field.String("icon").Optional(),
+		field.Float("value_min").Optional(),
+		field.Float("value_max").Optional(),
+		field.Float("value_step").Optional(),
 	}
 }
 
