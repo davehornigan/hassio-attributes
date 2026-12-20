@@ -75,9 +75,10 @@ func main() {
 
 	// Mount GraphQL endpoints via adaptor
 	app.All("/query", adaptor.HTTPHandler(srv))
-	app.Get("/", adaptor.HTTPHandler(playground.Handler("GraphQL", "/query")))
+	// Playground lives on its own path: the root is reserved for the frontend.
+	app.Get("/playground", adaptor.HTTPHandler(playground.Handler("GraphQL", "/query")))
 
-	log.WithField("port", 8080).Info("🚀 API ready at http://localhost:8080/")
+	log.WithField("port", 8080).Info("🚀 API ready at http://localhost:8080/ (playground: /playground)")
 	if err := app.Listen(":8080"); err != nil {
 		log.WithError(err).Fatal("server exited with error")
 	}
