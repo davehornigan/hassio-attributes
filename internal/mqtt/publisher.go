@@ -2,6 +2,7 @@ package mqtt
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -24,6 +25,8 @@ import (
 // unavailable while the first is still running.
 type Publisher struct {
 	db     *ent.Client
+	raw    *sql.DB
+	dsn    string
 	cfg    config.MqttConfig
 	topics topics
 	names  map[string]string
@@ -38,12 +41,14 @@ type Publisher struct {
 	commandIndex map[string]uuid.UUID
 }
 
-func New(db *ent.Client, cfg config.MqttConfig, log *logrus.Entry) *Publisher {
+func New(db *ent.Client, raw *sql.DB, dsn string, cfg config.MqttConfig, log *logrus.Entry) *Publisher {
 	return &Publisher{
 		db:           db,
+		raw:          raw,
+		dsn:          dsn,
 		cfg:          cfg,
 		topics:       topics{discoveryPrefix: cfg.DiscoveryPrefix, prefix: cfg.TopicPrefix},
-		names:        cfg.ParseDeviceNames(),
+		names:        map[string]string{},
 		log:          log,
 		commandIndex: map[string]uuid.UUID{},
 	}
@@ -104,6 +109,11 @@ func (p *Publisher) Run(ctx context.Context) error {
 	}
 	p.log.WithField("broker", p.cfg.BrokerURL).Info("mqtt: connected")
 
+	// Changes made on other replicas arrive here.
+	go p.listen(ctx, p.dsn)
+	// Safety net for a notification that was lost while reconnecting.
+	go p.periodicReconcile(ctx)
+
 	<-ctx.Done()
 
 	// Say goodbye properly so entities do not sit unavailable after a planned
@@ -134,6 +144,9 @@ func (p *Publisher) onConnected(ctx context.Context, cm *autopaho.ConnectionMana
 // exposed, and retraction for everything that is not. Run on start, and again
 // whenever Home Assistant announces it is back.
 func (p *Publisher) Reconcile(ctx context.Context) error {
+	// Device names live in the users table, filled by the Home Assistant sync.
+	p.refreshNames(ctx)
+
 	all, err := p.db.Attribute.Query().All(ctx)
 	if err != nil {
 		return fmt.Errorf("load attributes: %w", err)
@@ -206,15 +219,38 @@ func (p *Publisher) PublishAttribute(ctx context.Context, a *ent.Attribute) erro
 // RetractAttribute removes every entity this attribute may have created and
 // clears its retained state.
 func (p *Publisher) RetractAttribute(ctx context.Context, a *ent.Attribute) error {
+	return p.retractKey(ctx, a.UserID, a.AttributeName)
+}
+
+// retractKey works from the topic coordinates alone, so a row that is already
+// gone from the database can still be cleaned up.
+func (p *Publisher) retractKey(ctx context.Context, userID, attrName string) error {
 	for _, c := range allComponents {
-		if err := p.publish(ctx, p.topics.discovery(c, a.UserID, a.AttributeName), nil, true); err != nil {
+		if err := p.publish(ctx, p.topics.discovery(c, userID, attrName), nil, true); err != nil {
 			return err
 		}
 	}
 	p.mu.Lock()
-	delete(p.commandIndex, p.topics.command(a.UserID, a.AttributeName))
+	delete(p.commandIndex, p.topics.command(userID, attrName))
 	p.mu.Unlock()
-	return p.publish(ctx, p.topics.state(a.UserID, a.AttributeName), nil, true)
+	return p.publish(ctx, p.topics.state(userID, attrName), nil, true)
+}
+
+// periodicReconcile covers the gap left by a dropped notification: cheap
+// enough at this scale, and it keeps a restarted broker in sync.
+func (p *Publisher) periodicReconcile(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := p.Reconcile(ctx); err != nil {
+				p.log.WithError(err).Warn("mqtt: periodic reconcile failed")
+			}
+		}
+	}
 }
 
 func (p *Publisher) retractOthers(ctx context.Context, a *ent.Attribute, keep Component) {
@@ -305,7 +341,29 @@ func (p *Publisher) publish(ctx context.Context, topic string, payload []byte, r
 	return err
 }
 
+// refreshNames reloads the user_id -> display name lookup.
+func (p *Publisher) refreshNames(ctx context.Context) {
+	users, err := p.db.User.Query().All(ctx)
+	if err != nil {
+		p.log.WithError(err).Warn("mqtt: cannot load user names, falling back to ids")
+		return
+	}
+	names := make(map[string]string, len(users))
+	for _, u := range users {
+		if u.DisplayName != "" {
+			names[u.ExternalID] = u.DisplayName
+		}
+	}
+	p.mu.Lock()
+	p.names = names
+	p.mu.Unlock()
+}
+
+// deviceName falls back to the raw Home Assistant user id when the user is not
+// known yet, so an attribute is still published.
 func (p *Publisher) deviceName(userID string) string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	if n, ok := p.names[userID]; ok && n != "" {
 		return n
 	}

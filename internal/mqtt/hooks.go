@@ -6,7 +6,6 @@ import (
 
 	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/ent/hook"
-	"github.com/google/uuid"
 )
 
 // skipKey marks a context whose mutation already came from MQTT, so writing a
@@ -23,12 +22,14 @@ func skipped(ctx context.Context) bool {
 	return v
 }
 
-// Hook mirrors every attribute mutation into MQTT, whichever way it arrived:
-// the GraphQL API, the card, or a command from Home Assistant.
+// Hook announces every attribute mutation, whichever way it arrived: the
+// GraphQL API, the card, or a command from Home Assistant.
 //
-// Publishing happens after the mutation has succeeded and off the request
-// path: a slow or missing broker must not hold up a GraphQL response, and a
-// failed publish is recoverable because Reconcile republishes everything.
+// It does not publish directly. Only one replica holds the publisher lock, and
+// a mutation can land on any of them, so the change goes out over Postgres
+// NOTIFY and the leader turns it into MQTT. Announcing happens after the
+// mutation succeeded and off the request path; a lost notification is picked
+// up by the periodic reconcile.
 func (p *Publisher) Hook() ent.Hook {
 	return hook.On(func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
@@ -52,22 +53,29 @@ func (p *Publisher) Hook() ent.Hook {
 			}
 
 			if doomed != nil {
-				p.async(func(bg context.Context) error { return p.RetractAttribute(bg, doomed) })
+				p.async(func(bg context.Context) error {
+					return p.announce(bg, changeEvent{
+						ID:            doomed.ID,
+						UserID:        doomed.UserID,
+						AttributeName: doomed.AttributeName,
+						Deleted:       true,
+					})
+				})
 				return value, nil
 			}
 
-			var id uuid.UUID
+			var ev changeEvent
 			switch a := value.(type) {
 			case *ent.Attribute:
-				id = a.ID
+				ev = changeEvent{ID: a.ID, UserID: a.UserID, AttributeName: a.AttributeName}
 			default:
 				got, exists := am.ID()
 				if !exists {
 					return value, nil
 				}
-				id = got
+				ev = changeEvent{ID: got}
 			}
-			p.async(func(bg context.Context) error { return p.PublishByID(bg, id) })
+			p.async(func(bg context.Context) error { return p.announce(bg, ev) })
 			return value, nil
 		})
 	}, ent.OpCreate|ent.OpUpdate|ent.OpUpdateOne|ent.OpDelete|ent.OpDeleteOne)
