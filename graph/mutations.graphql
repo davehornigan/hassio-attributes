@@ -17,7 +17,13 @@ type Mutation {
     that is there. Reading, adding and writing from a Home Assistant script
     leaves a window where two rewards in the same second lose one of them.
     """
-    adjustAttribute(input: AdjustAttributeInput!): Attribute!
+    adjustNumberAttribute(input: AdjustNumberAttributeInput!): Attribute!
+    """
+    The old name, kept while the Home Assistant scripts still call it.
+    Delete once they are on adjustNumberAttribute: a rename deployed ahead
+    of them would stop every reward without saying so.
+    """
+    adjustAttribute(input: AdjustNumberAttributeInput!): Attribute! @deprecated(reason: "Renamed to adjustNumberAttribute")
     """
     Writes a numeric attribute outright, addressed the way a Home Assistant
     script knows it: by person and name, with no row id to look up. Use it
@@ -32,6 +38,13 @@ type Mutation {
     pointing at the old entity id.
     """
     setBoolAttribute(input: SetBoolAttributeInput!): Attribute!
+    """
+    Flips a boolean attribute and returns it, in one transaction. Not
+    setBoolAttribute: that one writes a value, this one changes the value
+    that is there, so a caller does not have to read it first and race
+    whoever writes in between.
+    """
+    toggleBoolAttribute(input: ToggleBoolAttributeInput!): Attribute!
     """
     Writes a time attribute. The clock is wall-clock time and carries no
     zone; an offset sent here is dropped, not applied.
@@ -57,7 +70,7 @@ type SyncUsersResult {
 }
 
 """Which attribute to adjust, and by how much."""
-input AdjustAttributeInput {
+input AdjustNumberAttributeInput {
     """Home Assistant user id the attribute belongs to."""
     userID: String!
     attributeName: String!
@@ -92,4 +105,11 @@ input SetTimeAttributeInput {
     attributeName: String!
     """HH:MM:SS or HH:MM. An offset is accepted and dropped."""
     time: String!
+}
+
+"""Which attribute to flip."""
+input ToggleBoolAttributeInput {
+    """Home Assistant user id the attribute belongs to."""
+    userID: String!
+    attributeName: String!
 }

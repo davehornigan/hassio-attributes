@@ -39,8 +39,8 @@ func (r *mutationResolver) UpdateAttribute(ctx context.Context, id string, input
 	return r.Client.Attribute.UpdateOneID(*uid).SetInput(input).Save(ctx)
 }
 
-// AdjustAttribute is the resolver for the adjustAttribute field.
-func (r *mutationResolver) AdjustAttribute(ctx context.Context, input AdjustAttributeInput) (*ent.Attribute, error) {
+// AdjustNumberAttribute is the resolver for the adjustNumberAttribute field.
+func (r *mutationResolver) AdjustNumberAttribute(ctx context.Context, input AdjustNumberAttributeInput) (*ent.Attribute, error) {
 	tx, err := r.Client.Tx(ctx)
 	if err != nil {
 		return nil, err
@@ -89,6 +89,12 @@ func (r *mutationResolver) AdjustAttribute(ctx context.Context, input AdjustAttr
 	return updated, nil
 }
 
+// AdjustAttribute is the resolver for the adjustAttribute field.
+func (r *mutationResolver) AdjustAttribute(ctx context.Context, input AdjustNumberAttributeInput) (*ent.Attribute, error) {
+	// The old name. Same work, one place to change.
+	return r.AdjustNumberAttribute(ctx, input)
+}
+
 // SetNumberAttribute is the resolver for the setNumberAttribute field.
 func (r *mutationResolver) SetNumberAttribute(ctx context.Context, input SetNumberAttributeInput) (*ent.Attribute, error) {
 	tx, err := r.Client.Tx(ctx)
@@ -127,10 +133,25 @@ func (r *mutationResolver) SetNumberAttribute(ctx context.Context, input SetNumb
 
 // SetBoolAttribute is the resolver for the setBoolAttribute field.
 func (r *mutationResolver) SetBoolAttribute(ctx context.Context, input SetBoolAttributeInput) (*ent.Attribute, error) {
-	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) map[string]interface{} {
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
 		next := copyValue(current)
 		next["value"] = input.Value
-		return next
+		return next, nil
+	})
+}
+
+// ToggleBoolAttribute is the resolver for the toggleBoolAttribute field.
+func (r *mutationResolver) ToggleBoolAttribute(ctx context.Context, input ToggleBoolAttributeInput) (*ent.Attribute, error) {
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
+		was, ok := current["value"].(bool)
+		if !ok {
+			// setValue holds the row, so this reads what the flip will be
+			// applied to rather than what someone saw a moment ago.
+			return nil, fmt.Errorf("not a bool: %v", current["value"])
+		}
+		next := copyValue(current)
+		next["value"] = !was
+		return next, nil
 	})
 }
 
@@ -140,14 +161,14 @@ func (r *mutationResolver) SetTimeAttribute(ctx context.Context, input SetTimeAt
 	if !ok {
 		return nil, fmt.Errorf("not a time of day: %q", input.Time)
 	}
-	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) map[string]interface{} {
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
 		next := copyValue(current)
 		next["value"] = clock
 		// A time is stored like every other type now. Rows written before
 		// that leave their old keys here.
 		delete(next, "time")
 		delete(next, "only_fridays")
-		return next
+		return next, nil
 	})
 }
 

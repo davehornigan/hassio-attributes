@@ -12,7 +12,7 @@ import (
 
 // setValue holds the row while it is read, changed and written back, so two
 // writes landing together cannot lose one another.
-func (r *mutationResolver) setValue(ctx context.Context, userID, attributeName string, change func(map[string]interface{}) map[string]interface{}) (*ent.Attribute, error) {
+func (r *mutationResolver) setValue(ctx context.Context, userID, attributeName string, change func(map[string]interface{}) (map[string]interface{}, error)) (*ent.Attribute, error) {
 	tx, err := r.Client.Tx(ctx)
 	if err != nil {
 		return nil, err
@@ -30,7 +30,12 @@ func (r *mutationResolver) setValue(ctx context.Context, userID, attributeName s
 		return nil, err
 	}
 
-	updated, err := tx.Attribute.UpdateOneID(current.ID).SetJSONValue(change(current.JSONValue)).Save(ctx)
+	next, err := change(current.JSONValue)
+	if err != nil {
+		return nil, err
+	}
+
+	updated, err := tx.Attribute.UpdateOneID(current.ID).SetJSONValue(next).Save(ctx)
 	if err != nil {
 		return nil, err
 	}
