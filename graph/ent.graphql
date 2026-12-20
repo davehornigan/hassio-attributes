@@ -8,8 +8,8 @@ type Attribute implements Node {
   attributeName: String!
   jsonValue: Map!
   valueType: AttributeValueType!
-  exposed: Boolean!
-  writable: Boolean!
+  exposed: Boolean
+  writable: Boolean
   unit: String
   deviceClass: String
   stateClass: String
@@ -174,11 +174,15 @@ input AttributeWhereInput {
   """
   exposed: Boolean
   exposedNEQ: Boolean
+  exposedIsNil: Boolean
+  exposedNotNil: Boolean
   """
   writable field predicates
   """
   writable: Boolean
   writableNEQ: Boolean
+  writableIsNil: Boolean
+  writableNotNil: Boolean
   """
   unit field predicates
   """
@@ -505,7 +509,9 @@ input UpdateAttributeInput {
   userID: String
   attributeName: String
   exposed: Boolean
+  clearExposed: Boolean
   writable: Boolean
+  clearWritable: Boolean
   unit: String
   clearUnit: Boolean
   deviceClass: String

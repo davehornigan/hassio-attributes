@@ -46,8 +46,13 @@ func (Attribute) Fields() []ent.Field {
 		// attribute that already had a template entity would collide over its
 		// entity_id. The poll is gone and MQTT is the only road in, so an
 		// attribute nobody can see is the surprising case, not the safe one.
+		// Nullable, and null is not false: it means nobody said. A row that
+		// never mentioned exposure follows whatever the default is today,
+		// so changing the default reaches every such row at once instead of
+		// only the ones created afterwards. attrs.Exposed reads it.
 		field.Bool("exposed").
-			Default(true).
+			Optional().
+			Nillable().
 			Annotations(entgql.OrderField("EXPOSED")),
 
 		// Read-only unless asked for: a writable attribute gets a command
@@ -55,7 +60,8 @@ func (Attribute) Fields() []ent.Field {
 		// second way to change a value, next to the typed mutators. Default
 		// false so that road is opened on purpose rather than by omission.
 		field.Bool("writable").
-			Default(false).
+			Optional().
+			Nillable().
 			Annotations(entgql.OrderField("WRITABLE")),
 
 		// Entity metadata, all optional, passed straight into the discovery

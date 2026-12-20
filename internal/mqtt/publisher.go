@@ -11,6 +11,7 @@ import (
 
 	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/ent/attribute"
+	"github.com/davehornigan/hassio-attributes/internal/attrs"
 	"github.com/davehornigan/hassio-attributes/pkg/config"
 	"github.com/eclipse/paho.golang/autopaho"
 	"github.com/eclipse/paho.golang/paho"
@@ -158,7 +159,7 @@ func (p *Publisher) Reconcile(ctx context.Context) error {
 
 	var exposed int
 	for _, a := range all {
-		if a.Exposed {
+		if attrs.Exposed(a) {
 			if err := p.PublishAttribute(ctx, a); err != nil {
 				p.log.WithError(err).WithField("attribute", a.AttributeName).
 					Error("mqtt: publish failed")
@@ -181,7 +182,7 @@ func (p *Publisher) Reconcile(ctx context.Context) error {
 // config left behind under another component.
 func (p *Publisher) PublishAttribute(ctx context.Context, a *ent.Attribute) error {
 	k := resolveKind(a)
-	if a.Writable && !writableSupported(k) {
+	if attrs.Writable(a) && !writableSupported(k) {
 		p.log.WithField("attribute", a.AttributeName).
 			Warn("mqtt: writable is not supported for a JSON value, publishing read-only")
 	}
@@ -324,7 +325,7 @@ func (p *Publisher) PublishByID(ctx context.Context, id uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	if !a.Exposed {
+	if !attrs.Exposed(a) {
 		return p.RetractAttribute(ctx, a)
 	}
 	return p.PublishAttribute(ctx, a)

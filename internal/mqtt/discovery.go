@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/davehornigan/hassio-attributes/ent"
+	"github.com/davehornigan/hassio-attributes/internal/attrs"
 )
 
 const (
@@ -54,7 +55,7 @@ func defaultEntityID(c Component, userSlug string, a *ent.Attribute) string {
 
 func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Component, map[string]interface{}) {
 	k := resolveKind(a)
-	writable := a.Writable && writableSupported(k)
+	writable := attrs.Writable(a) && writableSupported(k)
 	c := component(k, writable)
 
 	stateTopic := t.state(a.UserID, a.AttributeName)

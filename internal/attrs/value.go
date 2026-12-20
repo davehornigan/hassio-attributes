@@ -3,6 +3,7 @@ package attrs
 import (
 	"fmt"
 
+	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/ent/attribute"
 )
 
@@ -103,4 +104,26 @@ func Store(vt attribute.ValueType, value interface{}) (map[string]interface{}, e
 		return nil, err
 	}
 	return stored, nil
+}
+
+// Exposed and Writable read the two flags that may be unset. Null is not
+// false: it means the attribute never mentioned the flag, and such a row
+// follows the default of the day. Keeping the defaults here, rather than in
+// the column, is what lets a change of mind reach the rows that never said.
+func Exposed(a *ent.Attribute) bool {
+	if a.Exposed == nil {
+		// Published unless asked otherwise: MQTT is the only road in now,
+		// so an attribute nobody can see is the surprising case.
+		return true
+	}
+	return *a.Exposed
+}
+
+func Writable(a *ent.Attribute) bool {
+	if a.Writable == nil {
+		// A command topic is a second way to change a value, next to the
+		// typed mutators. Opened on purpose, never by omission.
+		return false
+	}
+	return *a.Writable
 }

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/ent/attribute"
 )
 
@@ -103,4 +104,29 @@ func TestDatesStayPutAndMomentsConvert(t *testing.T) {
 			t.Error("moment accepted a bare clock")
 		}
 	})
+}
+
+// Null is not false. A row that never mentioned a flag follows the default of
+// the day, which is what lets a change of mind reach rows nobody has touched.
+func TestUnsetFlagsFollowTheDefaults(t *testing.T) {
+	yes, no := true, false
+
+	for name, tc := range map[string]struct {
+		a             *ent.Attribute
+		exposed, writ bool
+	}{
+		"nobody said":   {&ent.Attribute{}, true, false},
+		"said no":       {&ent.Attribute{Exposed: &no, Writable: &no}, false, false},
+		"said yes":      {&ent.Attribute{Exposed: &yes, Writable: &yes}, true, true},
+		"said one only": {&ent.Attribute{Writable: &yes}, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := Exposed(tc.a); got != tc.exposed {
+				t.Errorf("exposed: got %v, want %v", got, tc.exposed)
+			}
+			if got := Writable(tc.a); got != tc.writ {
+				t.Errorf("writable: got %v, want %v", got, tc.writ)
+			}
+		})
+	}
 }

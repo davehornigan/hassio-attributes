@@ -82,7 +82,7 @@ func TestTimePublishesTheStoredClock(t *testing.T) {
 		ID:            uuid.New(),
 		UserID:        "u",
 		AttributeName: "sleep_time",
-		Writable:      false,
+		Writable:      ptr(false),
 		JSONValue:     map[string]interface{}{"time": "21:00:00", "only_fridays": false},
 	}
 
@@ -112,7 +112,7 @@ func TestWritableTimeStaysAClock(t *testing.T) {
 		ID:            uuid.New(),
 		UserID:        "u",
 		AttributeName: "sleep_time",
-		Writable:      true,
+		Writable:      ptr(true),
 		JSONValue:     map[string]interface{}{"time": "21:00:00"},
 	}
 	raw, err := envelope(a)
@@ -137,7 +137,7 @@ func TestKeysAreNeverRewritten(t *testing.T) {
 		ID:            uuid.New(),
 		UserID:        "u",
 		AttributeName: "sleep_time",
-		Writable:      true,
+		Writable:      ptr(true),
 		JSONValue:     map[string]interface{}{"time": "21:00:00", "someFlag": true},
 	}
 
@@ -167,3 +167,7 @@ func TestKeysAreNeverRewritten(t *testing.T) {
 		t.Errorf("key was rewritten on the way in: %v", next)
 	}
 }
+
+// ptr spells out a flag a test sets on purpose. The flags are nullable, and
+// null means nobody said: attrs.Exposed and attrs.Writable decide those.
+func ptr(b bool) *bool { return &b }

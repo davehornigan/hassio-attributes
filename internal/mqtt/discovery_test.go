@@ -65,7 +65,7 @@ func TestDisplayNameOverridesTheDerivedName(t *testing.T) {
 	// device name itself and cannot be told not to, so repeating the person
 	// would render as "Alice Alice - Lights Out Time".
 	t.Run("derived from the attribute name, every word capitalised", func(t *testing.T) {
-		a := &ent.Attribute{UserID: "u", AttributeName: "lights_out_time", Writable: true}
+		a := &ent.Attribute{UserID: "u", AttributeName: "lights_out_time", Writable: ptr(true)}
 		_, cfg := buildDiscovery(a, "Alice", "alice", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
 		if cfg["name"] != "Lights Out Time" {
 			t.Errorf("want the attribute alone in title case, got %v", cfg["name"])
@@ -73,7 +73,7 @@ func TestDisplayNameOverridesTheDerivedName(t *testing.T) {
 	})
 
 	t.Run("display_name wins", func(t *testing.T) {
-		a := &ent.Attribute{UserID: "u", AttributeName: "sick_leave", DisplayName: "Болеет", Writable: true}
+		a := &ent.Attribute{UserID: "u", AttributeName: "sick_leave", DisplayName: "Болеет", Writable: ptr(true)}
 		_, cfg := buildDiscovery(a, "Dave Hornigan", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
 		if cfg["name"] != "Болеет" {
 			t.Errorf("want the display name alone, got %v", cfg["name"])
@@ -82,7 +82,7 @@ func TestDisplayNameOverridesTheDerivedName(t *testing.T) {
 
 	// Sending it is pointless and misleading: MqttEntity hardcodes it.
 	t.Run("has_entity_name is not sent", func(t *testing.T) {
-		a := &ent.Attribute{UserID: "u", AttributeName: "sick_leave", Writable: true}
+		a := &ent.Attribute{UserID: "u", AttributeName: "sick_leave", Writable: ptr(true)}
 		_, cfg := buildDiscovery(a, "Dave Hornigan", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
 		if _, ok := cfg["has_entity_name"]; ok {
 			t.Errorf("home assistant ignores it, do not send it: %v", cfg["has_entity_name"])
@@ -96,7 +96,7 @@ func TestReadOnlyTimeLetsHomeAssistantBuildTheMoment(t *testing.T) {
 	a := &ent.Attribute{
 		UserID:        "u",
 		AttributeName: "sleep_time",
-		Writable:      false,
+		Writable:      ptr(false),
 		JSONValue:     map[string]interface{}{"time": "21:00:00"},
 	}
 	c, cfg := buildDiscovery(a, "Dave", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
@@ -116,7 +116,7 @@ func TestWritableTimeKeepsThePlainTemplate(t *testing.T) {
 	a := &ent.Attribute{
 		UserID:        "u",
 		AttributeName: "sleep_time",
-		Writable:      true,
+		Writable:      ptr(true),
 		JSONValue:     map[string]interface{}{"time": "21:00:00"},
 	}
 	c, cfg := buildDiscovery(a, "Dave", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
