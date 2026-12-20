@@ -79,9 +79,14 @@ func (Attribute) Fields() []ent.Field {
 		// Assistant never matched the attribute name: automation_disabled
 		// has always been switch.<person>_automations_disabled.
 		field.String("entity_slug").Optional(),
-		field.Float("value_min").Optional(),
-		field.Float("value_max").Optional(),
-		field.Float("value_step").Optional(),
+		// Nillable, like the flags above and for the same reason: an unset
+		// bound is not a bound of zero. Without it a number attribute reads
+		// back min 0 and max 0, which would pin a balance to zero in any
+		// editor that believed it, and benefit_money is allowed to go
+		// negative on purpose.
+		field.Float("value_min").Optional().Nillable(),
+		field.Float("value_max").Optional().Nillable(),
+		field.Float("value_step").Optional().Nillable(),
 	}
 }
 

@@ -25,6 +25,8 @@ type Mutation {
     resetting a streak; adjustNumberAttribute changes the value that is there.
     """
     setNumberAttribute(input: SetNumberAttributeInput!): Attribute!
+    """Writes a string attribute, addressed by person and name."""
+    setStringAttribute(input: SetStringAttributeInput!): Attribute!
     """
     Writes a boolean attribute, addressed by person and name.
     Fails if the attribute is not a boolean: changing an attribute's type
@@ -137,4 +139,12 @@ input SetDatetimeAttributeInput {
     attributeName: String!
     """RFC3339. Without a zone it is read as UTC; with one it is converted."""
     datetime: String!
+}
+
+"""Which attribute to write, and what text to put in it."""
+input SetStringAttributeInput {
+    """Home Assistant user id the attribute belongs to."""
+    userID: String!
+    attributeName: String!
+    value: String!
 }

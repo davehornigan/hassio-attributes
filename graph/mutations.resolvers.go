@@ -125,6 +125,15 @@ func (r *mutationResolver) SetNumberAttribute(ctx context.Context, input SetNumb
 	return updated, nil
 }
 
+// SetStringAttribute is the resolver for the setStringAttribute field.
+func (r *mutationResolver) SetStringAttribute(ctx context.Context, input SetStringAttributeInput) (*ent.Attribute, error) {
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
+		next := copyValue(current)
+		next["value"] = input.Value
+		return next, nil
+	})
+}
+
 // SetBoolAttribute is the resolver for the setBoolAttribute field.
 func (r *mutationResolver) SetBoolAttribute(ctx context.Context, input SetBoolAttributeInput) (*ent.Attribute, error) {
 	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
@@ -237,7 +246,10 @@ func (r *mutationResolver) SyncUsers(ctx context.Context) (*SyncUsersResult, err
 
 // CreateUser is the resolver for the createUser field.
 func (r *mutationResolver) CreateUser(ctx context.Context, input ent.CreateUserInput) (*ent.User, error) {
-	return ent.FromContext(ctx).User.Create().SetInput(input).Save(ctx)
+	// r.Client, not ent.FromContext: nothing puts a transactional client in
+	// the context here, so FromContext returns nil and this panicked on
+	// every call.
+	return r.Client.User.Create().SetInput(input).Save(ctx)
 }
 
 // UpdateUser is the resolver for the updateUser field.
@@ -246,7 +258,7 @@ func (r *mutationResolver) UpdateUser(ctx context.Context, id string, input ent.
 	if err != nil {
 		return nil, err
 	}
-	update := ent.FromContext(ctx).User.UpdateOneID(*uid)
+	update := r.Client.User.UpdateOneID(*uid)
 
 	if input.ExternalID != nil {
 		update.SetExternalID(*input.ExternalID)
@@ -257,10 +269,9 @@ func (r *mutationResolver) UpdateUser(ctx context.Context, id string, input ent.
 
 // CreateAttribute is the resolver for the createAttribute field.
 func (r *createUserInputResolver) CreateAttribute(ctx context.Context, obj *ent.CreateUserInput, data []*ent.CreateAttributeInput) error {
-	c := ent.FromContext(ctx)
 	builders := make([]*ent.AttributeCreate, len(data))
 	for i := range data {
-		builders[i] = c.Attribute.Create().SetInput(*data[i])
+		builders[i] = r.Client.Attribute.Create().SetInput(*data[i])
 	}
 	attributes, err := r.Client.Attribute.CreateBulk(builders...).Save(ctx)
 	if err != nil {

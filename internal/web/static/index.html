@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attributes</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>Attributes</h1>
+  <div class="actions">
+    <button id="sync" class="ghost" title="Re-read people from Home Assistant and republish">Sync</button>
+    <button id="add">New attribute</button>
+  </div>
+</header>
+
+<nav id="people" aria-label="People"></nav>
+<main id="list"></main>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="editor">
+  <form method="dialog">
+    <h2 id="editor-title">New attribute</h2>
+    <div class="grid" id="editor-fields"></div>
+    <menu>
+      <button value="cancel" class="ghost">Cancel</button>
+      <button value="save" id="editor-save">Save</button>
+    </menu>
+  </form>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

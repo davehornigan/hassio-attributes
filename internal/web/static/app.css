@@ -1,0 +1,183 @@
+/* One page, no framework: it ships inside the binary and has to stay small
+   enough that nobody dreads opening it. */
+:root {
+  color-scheme: light dark;
+  --bg: #fbfbfd;
+  --panel: #ffffff;
+  --line: #e4e4ec;
+  --ink: #16161d;
+  --muted: #6c6c80;
+  --accent: #3d5afe;
+  --danger: #c62828;
+  --ok: #2e7d32;
+  --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15151b;
+    --panel: #1d1d25;
+    --line: #2e2e3a;
+    --ink: #ececf2;
+    --muted: #9a9ab0;
+    --accent: #8c9eff;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 0 1.25rem 4rem;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1.25rem 0 1rem;
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  z-index: 5;
+}
+h1 { font-size: 1.25rem; margin: 0; flex: 1; letter-spacing: -0.01em; }
+.actions { display: flex; gap: .5rem; }
+
+button {
+  font: inherit;
+  padding: .45rem .9rem;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+}
+button:hover { filter: brightness(1.08); }
+button.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+button.link { background: none; border: none; color: var(--muted); padding: .2rem .4rem; }
+button.link:hover { color: var(--danger); }
+
+nav {
+  display: flex;
+  gap: .4rem;
+  padding: .9rem 0;
+  overflow-x: auto;
+}
+nav button {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+nav button[aria-current="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+main { display: grid; gap: .6rem; max-width: 60rem; }
+
+.row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: .75rem 1rem;
+  align-items: center;
+  padding: .8rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.row.hidden-entity { opacity: .55; }
+
+.name { font-weight: 560; }
+.meta { color: var(--muted); font-size: .8rem; display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+.tag {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 .5rem;
+  font-size: .72rem;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.control { display: flex; gap: .4rem; align-items: center; justify-self: end; }
+.control input[type="text"],
+.control input[type="number"],
+.control input[type="time"],
+.control input[type="date"],
+.control input[type="datetime-local"],
+.grid input, .grid select {
+  font: inherit;
+  padding: .4rem .55rem;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+}
+.control input { max-width: 11rem; }
+
+/* The switch is the only control people touch daily, so it is a switch and
+   not a checkbox pretending to be one. */
+.switch { position: relative; width: 44px; height: 26px; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.slider {
+  position: absolute; inset: 0;
+  background: var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background .15s;
+}
+.slider::before {
+  content: "";
+  position: absolute;
+  width: 20px; height: 20px;
+  left: 3px; top: 3px;
+  background: #fff;
+  border-radius: 50%;
+  transition: transform .15s;
+}
+.switch input:checked + .slider { background: var(--ok); }
+.switch input:checked + .slider::before { transform: translateX(18px); }
+
+dialog {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 1.25rem;
+  min-width: min(26rem, 92vw);
+}
+dialog::backdrop { background: rgba(0,0,0,.45); }
+dialog h2 { margin: 0 0 1rem; font-size: 1.05rem; }
+.grid { display: grid; gap: .6rem; }
+.grid label { display: grid; gap: .25rem; font-size: .82rem; color: var(--muted); }
+.grid .pair { display: flex; gap: 1rem; align-items: center; }
+menu { display: flex; justify-content: flex-end; gap: .5rem; padding: 1.1rem 0 0; margin: 0; }
+
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 1.5rem;
+  transform: translateX(-50%) translateY(2rem);
+  background: var(--ink);
+  color: var(--bg);
+  padding: .6rem 1rem;
+  border-radius: var(--radius);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s, transform .18s;
+  max-width: 90vw;
+}
+#toast.show { opacity: 1; transform: translateX(-50%); }
+#toast.bad { background: var(--danger); color: #fff; }
+
+.empty { color: var(--muted); padding: 2rem 0; }
+
+@media (max-width: 34rem) {
+  .row { grid-template-columns: 1fr; }
+  .control { justify-self: start; }
+}

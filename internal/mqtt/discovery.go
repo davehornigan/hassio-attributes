@@ -140,12 +140,16 @@ func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Co
 
 		switch c {
 		case ComponentNumber:
-			if a.ValueMin != 0 || a.ValueMax != 0 {
-				cfg["min"] = a.ValueMin
-				cfg["max"] = a.ValueMax
+			// Sent only when set: an unset bound must not reach Home
+			// Assistant as zero, or a balance could not go negative.
+			if a.ValueMin != nil {
+				cfg["min"] = *a.ValueMin
 			}
-			if a.ValueStep != 0 {
-				cfg["step"] = a.ValueStep
+			if a.ValueMax != nil {
+				cfg["max"] = *a.ValueMax
+			}
+			if a.ValueStep != nil {
+				cfg["step"] = *a.ValueStep
 			}
 		case ComponentText:
 			cfg["max"] = maxTextLength

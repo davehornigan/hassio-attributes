@@ -26,6 +26,7 @@ import (
 	"github.com/davehornigan/hassio-attributes/internal/attrs"
 	"github.com/davehornigan/hassio-attributes/internal/ha"
 	mqttpub "github.com/davehornigan/hassio-attributes/internal/mqtt"
+	"github.com/davehornigan/hassio-attributes/internal/web"
 )
 
 // version is the release tag, injected at build time with
@@ -160,8 +161,12 @@ func main() {
 	// Playground lives on its own path: the root is reserved for the frontend.
 	app.Get("/playground", adaptor.HTTPHandler(playground.Handler("GraphQL", "/query")))
 
+	// The page itself, baked into the binary. Registered last so it only
+	// catches what the endpoints above did not.
+	app.Use("/", adaptor.HTTPHandler(web.Handler()))
+
 	log.WithFields(logrus.Fields{"port": srvCfg.Port, "version": version}).
-		Info("🚀 API ready (playground: /playground)")
+		Info("🚀 API ready (ui: /, playground: /playground)")
 	if err := app.Listen(fmt.Sprintf(":%d", srvCfg.Port)); err != nil {
 		log.WithError(err).Fatal("server exited with error")
 	}
