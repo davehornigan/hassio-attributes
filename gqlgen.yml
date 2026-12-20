@@ -1,6 +1,6 @@
 schema:
   - graph/ent.graphql
-  - graph/extend.graphql
+  - graph/extends.graphql
   - graph/mutations.graphql
 
 exec:
