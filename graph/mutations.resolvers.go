@@ -90,9 +90,16 @@ func (r *mutationResolver) AdjustNumberAttribute(ctx context.Context, input Adju
 }
 
 // AdjustAttribute is the resolver for the adjustAttribute field.
-func (r *mutationResolver) AdjustAttribute(ctx context.Context, input AdjustNumberAttributeInput) (*ent.Attribute, error) {
-	// The old name. Same work, one place to change.
-	return r.AdjustNumberAttribute(ctx, input)
+func (r *mutationResolver) AdjustAttribute(ctx context.Context, input AdjustAttributeInput) (*ent.Attribute, error) {
+	// The old name, with the old input type beside it. Same work, one place
+	// to change.
+	return r.AdjustNumberAttribute(ctx, AdjustNumberAttributeInput{
+		UserID:        input.UserID,
+		AttributeName: input.AttributeName,
+		Delta:         input.Delta,
+		Min:           input.Min,
+		Max:           input.Max,
+	})
 }
 
 // SetNumberAttribute is the resolver for the setNumberAttribute field.

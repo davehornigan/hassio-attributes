@@ -23,7 +23,7 @@ type Mutation {
     Delete once they are on adjustNumberAttribute: a rename deployed ahead
     of them would stop every reward without saying so.
     """
-    adjustAttribute(input: AdjustNumberAttributeInput!): Attribute! @deprecated(reason: "Renamed to adjustNumberAttribute")
+    adjustAttribute(input: AdjustAttributeInput!): Attribute! @deprecated(reason: "Renamed to adjustNumberAttribute")
     """
     Writes a numeric attribute outright, addressed the way a Home Assistant
     script knows it: by person and name, with no row id to look up. Use it
@@ -79,6 +79,20 @@ type SyncUsersResult {
     users: Int!
     """Whether the publisher was asked to republish discovery afterwards."""
     republished: Boolean!
+}
+
+"""
+The old input type, kept beside the old mutation. A caller that names the type
+in its query, as a Home Assistant rest_command does, breaks on a renamed type
+exactly as it would on a renamed field, so both names stay until the scripts
+move. Delete with adjustAttribute.
+"""
+input AdjustAttributeInput {
+    userID: String!
+    attributeName: String!
+    delta: Float!
+    min: Float
+    max: Float
 }
 
 """Which attribute to adjust, and by how much."""
