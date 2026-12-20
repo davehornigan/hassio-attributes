@@ -6,6 +6,7 @@ package graph
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/internal/helpers"
@@ -45,6 +46,30 @@ func (r *mutationResolver) DeleteAttribute(ctx context.Context, id string) (*ent
 		return nil, err
 	}
 	return deleted, nil
+}
+
+// SyncUsers is the resolver for the syncUsers field.
+func (r *mutationResolver) SyncUsers(ctx context.Context) (*SyncUsersResult, error) {
+	if r.Syncer == nil {
+		return nil, fmt.Errorf("home assistant user sync is disabled (HA_SYNC_ENABLED)")
+	}
+
+	users, err := r.Syncer.SyncOnce(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// Names feed the MQTT device names, so ask the publisher to republish.
+	// Any replica may serve this request, and only the leader publishes:
+	// the request goes through the database, like every other change.
+	republished := false
+	if r.Publisher != nil {
+		if err := r.Publisher.AnnounceReconcile(ctx); err != nil {
+			return nil, fmt.Errorf("users synced, but announcing the reconcile failed: %w", err)
+		}
+		republished = true
+	}
+	return &SyncUsersResult{Users: users, Republished: republished}, nil
 }
 
 // CreateUser is the resolver for the createUser field.

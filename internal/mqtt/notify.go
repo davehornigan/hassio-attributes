@@ -24,6 +24,9 @@ type changeEvent struct {
 	UserID        string    `json:"user_id"`
 	AttributeName string    `json:"attribute_name"`
 	Deleted       bool      `json:"deleted,omitempty"`
+	// ReconcileAll asks the leader to republish every attribute, used after
+	// user names change: only the leader holds the MQTT connection.
+	ReconcileAll bool `json:"reconcile_all,omitempty"`
 }
 
 // announce publishes a change to every replica. Called on the request path, so
@@ -82,7 +85,9 @@ func (p *Publisher) listen(ctx context.Context, dsn string) {
 
 func (p *Publisher) applyChange(ctx context.Context, ev changeEvent) {
 	var err error
-	if ev.Deleted {
+	if ev.ReconcileAll {
+		err = p.Reconcile(ctx)
+	} else if ev.Deleted {
 		err = p.retractKey(ctx, ev.UserID, ev.AttributeName)
 	} else {
 		err = p.PublishByID(ctx, ev.ID)
@@ -103,4 +108,11 @@ func RawDB(dsn string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(2)
 	return db, nil
+}
+
+// AnnounceReconcile asks whichever replica is the publisher to republish
+// everything. Safe to call from any replica, and a no-op without a database
+// handle to notify through.
+func (p *Publisher) AnnounceReconcile(ctx context.Context) error {
+	return p.announce(ctx, changeEvent{ReconcileAll: true})
 }

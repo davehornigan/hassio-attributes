@@ -96,9 +96,10 @@ func main() {
 	// Keep the users table in step with the people in Home Assistant, so
 	// devices carry names instead of user ids. Idempotent, so it is harmless
 	// for every replica to run it.
+	var syncer *ha.Syncer
 	if haCfg.SyncEnabled {
 		haLog := log.WithField("component", "ha")
-		syncer := ha.NewSyncer(client,
+		syncer = ha.NewSyncer(client,
 			ha.Client{WSURL: haCfg.WSURL, Token: haCfg.Token, Log: haLog}, haLog)
 
 		go syncer.Run(ctx, haCfg.SyncInterval, func(c context.Context) {
@@ -131,7 +132,7 @@ func main() {
 
 	// GraphQL handler
 	srv := handler.NewDefaultServer(graph.NewExecutableSchema(graph.Config{
-		Resolvers: &graph.Resolver{Client: client},
+		Resolvers: &graph.Resolver{Client: client, Syncer: syncer, Publisher: publisher},
 	}))
 
 	// Inject request ID into context

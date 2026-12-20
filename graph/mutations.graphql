@@ -3,10 +3,19 @@ type Mutation {
     updateAttribute(id: ID!, input: UpdateAttributeInput!): Attribute!
     """Removes an attribute and retracts its Home Assistant entity."""
     deleteAttribute(id: ID!): Attribute!
+    """Pulls the people from Home Assistant into the users table right now."""
+    syncUsers: SyncUsersResult!
     createUser(input: CreateUserInput!): User!
     updateUser(id: ID!, input: UpdateUserInput!): User!
 }
 
 extend input CreateUserInput {
     createAttribute: [CreateAttributeInput!]
+}
+"""Outcome of a user sync."""
+type SyncUsersResult {
+    """How many people were created or updated."""
+    users: Int!
+    """Whether the publisher was asked to republish discovery afterwards."""
+    republished: Boolean!
 }
