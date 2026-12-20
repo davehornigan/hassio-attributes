@@ -21,8 +21,10 @@ func entityName(attrName string) string {
 	if len(parts) == 0 {
 		return attrName
 	}
+	// Every word, not just the first: "lights_out_time" has always read
+	// "Lights Out Time" on these cards.
 	for i, p := range parts {
-		if i == 0 && len(p) > 0 {
+		if len(p) > 0 {
 			parts[i] = strings.ToUpper(p[:1]) + p[1:]
 		}
 	}
@@ -72,13 +74,22 @@ func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Co
 		valueTemplate = "{{ today_at(value_json.time).isoformat() }}"
 	}
 
+	// The full name is ours, not Home Assistant's: with has_entity_name it
+	// would join the device and the entity with a space, and these entities
+	// have read "<Person> - <Attribute>" since long before MQTT.
 	name := a.DisplayName
 	if name == "" {
 		name = entityName(a.AttributeName)
 	}
+	if deviceName != "" {
+		name = deviceName + " - " + name
+	}
 
 	cfg := map[string]interface{}{
-		"name":                     name,
+		"name": name,
+		// The name above already carries the person, so Home Assistant must
+		// not prepend the device name again.
+		"has_entity_name":          false,
 		"unique_id":                uniqueID(a.UserID, a.AttributeName),
 		"state_topic":              stateTopic,
 		"value_template":           valueTemplate,
