@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"github.com/davehornigan/hassio-attributes/pkg/config"
 	"github.com/gofiber/fiber/v2/middleware/adaptor"
 	"github.com/gofiber/fiber/v2/middleware/healthcheck"
@@ -21,17 +22,22 @@ import (
 
 	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/graph"
+	"github.com/davehornigan/hassio-attributes/internal/ha"
 	mqttpub "github.com/davehornigan/hassio-attributes/internal/mqtt"
 )
 
 var (
 	dbCfg   config.DatabaseConfig
 	mqttCfg config.MqttConfig
+	srvCfg  config.ServerConfig
+	haCfg   config.HaConfig
 )
 
 func init() {
 	config.LoadConfig(&dbCfg)
 	config.LoadConfig(&mqttCfg)
+	config.LoadConfig(&srvCfg)
+	config.LoadConfig(&haCfg)
 }
 
 func main() {
@@ -52,23 +58,54 @@ func main() {
 		log.WithError(err).Fatal("failed creating schema")
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	// Mirror attributes into Home Assistant over MQTT discovery. Disabled by
 	// default: while the REST poll in packages/people is still the source of
 	// truth, only one instance should be publishing.
+	var publisher *mqttpub.Publisher
 	if mqttCfg.Enabled {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		mqttLog := log.WithField("component", "mqtt")
+		dsn := dbCfg.GetDsnString()
 
-		publisher := mqttpub.New(client, mqttCfg, log.WithField("component", "mqtt"))
+		raw, err := mqttpub.RawDB(dsn)
+		if err != nil {
+			log.WithError(err).Fatal("failed to open notify connection")
+		}
+		defer raw.Close()
+
+		publisher = mqttpub.New(client, raw, dsn, mqttCfg, mqttLog)
+		// Registered on every replica: the hook only announces the change,
+		// the leader is the one that publishes it.
 		client.Attribute.Use(publisher.Hook())
 
 		go func() {
-			if err := publisher.Run(ctx); err != nil {
+			if err := mqttpub.RunAsLeader(ctx, dsn, mqttLog, publisher.Run); err != nil {
 				log.WithError(err).Error("mqtt publisher stopped")
 			}
 		}()
 	} else {
 		log.Info("mqtt publishing is disabled (MQTT_ENABLED)")
+	}
+
+	// Keep the users table in step with the people in Home Assistant, so
+	// devices carry names instead of user ids. Idempotent, so it is harmless
+	// for every replica to run it.
+	if haCfg.SyncEnabled {
+		syncer := ha.NewSyncer(client, ha.Client{WSURL: haCfg.WSURL, Token: haCfg.Token},
+			log.WithField("component", "ha"))
+
+		go syncer.Run(ctx, haCfg.SyncInterval, func(c context.Context) {
+			// Names may have changed: let the published devices follow.
+			if publisher != nil {
+				if err := publisher.Reconcile(c); err != nil {
+					log.WithError(err).Debug("reconcile after user sync failed")
+				}
+			}
+		})
+	} else {
+		log.Info("home assistant user sync is disabled (HA_SYNC_ENABLED)")
 	}
 
 	// Setup Fiber app
@@ -102,8 +139,8 @@ func main() {
 	// Playground lives on its own path: the root is reserved for the frontend.
 	app.Get("/playground", adaptor.HTTPHandler(playground.Handler("GraphQL", "/query")))
 
-	log.WithField("port", 8080).Info("🚀 API ready at http://localhost:8080/ (playground: /playground)")
-	if err := app.Listen(":8080"); err != nil {
+	log.WithField("port", srvCfg.Port).Info("🚀 API ready (playground: /playground)")
+	if err := app.Listen(fmt.Sprintf(":%d", srvCfg.Port)); err != nil {
 		log.WithError(err).Fatal("server exited with error")
 	}
 }
