@@ -1,5 +1,15 @@
 type Mutation {
-    createAttribute(input: CreateAttributeInput!): Attribute!
+    """
+    Creates an attribute. The value is a separate argument, shaped by
+    valueType: a boolean, a number, a clock string for a time. It is not
+    part of the input because a value is written through the typed mutators
+    from then on, and updateAttribute changes everything but the value.
+    """
+    createAttribute(input: CreateAttributeInput!, value: Any!): Attribute!
+    """
+    Changes an attribute's settings: icon, exposure, bounds, display name.
+    Not its value, which the typed mutators own.
+    """
     updateAttribute(id: ID!, input: UpdateAttributeInput!): Attribute!
     """
     Adds delta to a numeric attribute and returns it, in one transaction.

@@ -16,7 +16,12 @@ func (Attribute) Fields() []ent.Field {
 	return []ent.Field{
 		field.String("user_id").NotEmpty().Annotations(entgql.OrderField("USER_ID")),
 		field.String("attribute_name").NotEmpty().Annotations(entgql.OrderField("ATTRIBUTE_NAME")),
-		field.JSON("json_value", map[string]interface{}{}),
+		// Kept out of both mutation inputs: a value is written through the
+		// typed mutators (setBoolAttribute and friends), which know what the
+		// attribute is and refuse the wrong type. updateAttribute changes
+		// everything about an attribute except what it holds.
+		field.JSON("json_value", map[string]interface{}{}).
+			Annotations(entgql.Skip(entgql.SkipMutationCreateInput | entgql.SkipMutationUpdateInput)),
 
 		// How the value is published to Home Assistant.
 		//
@@ -24,9 +29,16 @@ func (Attribute) Fields() []ent.Field {
 		// existed: the type is derived from json_value at publish time, which
 		// covers the two shapes in use ({"value": ...} and the time pair).
 		// Setting it explicitly overrides that.
+		// Immutable: the type decides which Home Assistant component the
+		// attribute is published as, and the component is part of the entity
+		// id. Changing bool to number would move switch.dave_sick_leave to
+		// number.dave_sick_leave, emptying every dashboard and automation
+		// pointing at the old one. A type is chosen when the attribute is
+		// created and lives as long as it does.
 		field.Enum("value_type").
 			Values("auto", "string", "number", "bool", "time", "json").
 			Default("auto").
+			Immutable().
 			Annotations(entgql.OrderField("VALUE_TYPE")),
 
 		// Off by default on purpose: the REST poll in packages/people is still

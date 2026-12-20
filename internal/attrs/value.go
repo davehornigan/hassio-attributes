@@ -65,3 +65,26 @@ func describe(v interface{}) string {
 	}
 	return fmt.Sprintf("%T", v)
 }
+
+// Store is the other side of Value: it wraps what the API takes in into the
+// shape the database keeps. Callers pass the value itself; that it is stored
+// under a "value" key is nobody else's business.
+func Store(vt attribute.ValueType, value interface{}) (map[string]interface{}, error) {
+	if vt == attribute.ValueTypeJSON {
+		object, ok := value.(map[string]interface{})
+		if !ok {
+			return nil, fmt.Errorf("attribute is json, got %s", describe(value))
+		}
+		return object, nil
+	}
+	stored := map[string]interface{}{keyValue: value}
+	// Normalising here as well as in the hook keeps the error at the edge,
+	// where it can name the argument, rather than deep in a write.
+	if normalized, changed := NormalizeValue(stored); changed {
+		stored = normalized
+	}
+	if err := Check(vt, stored); err != nil {
+		return nil, err
+	}
+	return stored, nil
+}

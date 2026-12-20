@@ -15,8 +15,16 @@ import (
 )
 
 // CreateAttribute is the resolver for the createAttribute field.
-func (r *mutationResolver) CreateAttribute(ctx context.Context, input ent.CreateAttributeInput) (*ent.Attribute, error) {
-	return r.Client.Attribute.Create().SetInput(input).Save(ctx)
+func (r *mutationResolver) CreateAttribute(ctx context.Context, input ent.CreateAttributeInput, value any) (*ent.Attribute, error) {
+	vt := attribute.ValueTypeAuto
+	if input.ValueType != nil {
+		vt = *input.ValueType
+	}
+	stored, err := attrs.Store(vt, value)
+	if err != nil {
+		return nil, err
+	}
+	return r.Client.Attribute.Create().SetInput(input).SetJSONValue(stored).Save(ctx)
 }
 
 // UpdateAttribute is the resolver for the updateAttribute field.
