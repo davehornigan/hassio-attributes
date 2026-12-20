@@ -97,8 +97,9 @@ func main() {
 	// devices carry names instead of user ids. Idempotent, so it is harmless
 	// for every replica to run it.
 	if haCfg.SyncEnabled {
-		syncer := ha.NewSyncer(client, ha.Client{WSURL: haCfg.WSURL, Token: haCfg.Token},
-			log.WithField("component", "ha"))
+		haLog := log.WithField("component", "ha")
+		syncer := ha.NewSyncer(client,
+			ha.Client{WSURL: haCfg.WSURL, Token: haCfg.Token, Log: haLog}, haLog)
 
 		go syncer.Run(ctx, haCfg.SyncInterval, func(c context.Context) {
 			// Names may have changed: let the published devices follow.

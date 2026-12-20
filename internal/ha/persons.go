@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/sirupsen/logrus"
 )
 
 // Person is a Home Assistant person entity that is linked to a login.
@@ -24,6 +25,8 @@ type Person struct {
 type Client struct {
 	WSURL string
 	Token string
+	// Log is optional: it only reports entities that had to be skipped.
+	Log *logrus.Entry
 }
 
 type envelope struct {
@@ -35,11 +38,18 @@ type envelope struct {
 }
 
 type state struct {
-	EntityID   string `json:"entity_id"`
-	Attributes struct {
-		UserID       string `json:"user_id"`
-		FriendlyName string `json:"friendly_name"`
-	} `json:"attributes"`
+	EntityID string `json:"entity_id"`
+	// Attributes stay raw on purpose. get_states returns every entity in the
+	// installation, and other integrations put values of their own under
+	// user_id (a number, for one). Decoding all of them into a typed struct
+	// meant a single unrelated entity failed the whole sync.
+	Attributes json.RawMessage `json:"attributes"`
+}
+
+// personAttributes is only ever decoded for person.* entities.
+type personAttributes struct {
+	UserID       string `json:"user_id"`
+	FriendlyName string `json:"friendly_name"`
 }
 
 // FetchPersons returns every person entity that is tied to a Home Assistant
@@ -106,24 +116,37 @@ func (c Client) FetchPersons(ctx context.Context) ([]Person, error) {
 		if err := json.Unmarshal(msg.Result, &states); err != nil {
 			return nil, fmt.Errorf("decode states: %w", err)
 		}
-		return personsFrom(states), nil
+		persons, skipped := personsFrom(states)
+		if len(skipped) > 0 && c.Log != nil {
+			c.Log.WithField("entities", skipped).
+				Warn("ha: skipped person entities with unreadable attributes")
+		}
+		return persons, nil
 	}
 }
 
-func personsFrom(states []state) []Person {
-	out := make([]Person, 0, len(states))
+// personsFrom keeps the people with a login and reports the person entities
+// whose attributes could not be read, so one odd entity costs us that person
+// and not the whole sync.
+func personsFrom(states []state) (persons []Person, skipped []string) {
+	persons = make([]Person, 0, len(states))
 	for _, s := range states {
 		if !strings.HasPrefix(s.EntityID, "person.") {
 			continue
 		}
-		if s.Attributes.UserID == "" {
+		var attrs personAttributes
+		if err := json.Unmarshal(s.Attributes, &attrs); err != nil {
+			skipped = append(skipped, s.EntityID)
 			continue
 		}
-		name := s.Attributes.FriendlyName
+		if attrs.UserID == "" {
+			continue
+		}
+		name := attrs.FriendlyName
 		if name == "" {
 			name = strings.TrimPrefix(s.EntityID, "person.")
 		}
-		out = append(out, Person{UserID: s.Attributes.UserID, Name: name})
+		persons = append(persons, Person{UserID: attrs.UserID, Name: name})
 	}
-	return out
+	return persons, skipped
 }
