@@ -41,16 +41,19 @@ func (Attribute) Fields() []ent.Field {
 			Immutable().
 			Annotations(entgql.OrderField("VALUE_TYPE")),
 
-		// Off by default on purpose: the REST poll in packages/people is still
-		// the source of truth, and publishing discovery for an attribute that
-		// already has a template entity would collide over its entity_id.
-		// Flipped per attribute as it is migrated.
+		// On by default. It was off while the REST poll in packages/people
+		// was still the source of truth, because publishing discovery for an
+		// attribute that already had a template entity would collide over its
+		// entity_id. The poll is gone and MQTT is the only road in, so an
+		// attribute nobody can see is the surprising case, not the safe one.
 		field.Bool("exposed").
-			Default(false).
+			Default(true).
 			Annotations(entgql.OrderField("EXPOSED")),
 
-		// Read-only entity unless set. A writable attribute gets a command
-		// topic and a mutable component (switch/number/text).
+		// Read-only unless asked for: a writable attribute gets a command
+		// topic, and anything that can be written from Home Assistant is a
+		// second way to change a value, next to the typed mutators. Default
+		// false so that road is opened on purpose rather than by omission.
 		field.Bool("writable").
 			Default(false).
 			Annotations(entgql.OrderField("WRITABLE")),
