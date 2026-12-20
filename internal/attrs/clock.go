@@ -19,10 +19,12 @@ var clockLayouts = []string{
 	"15:04",
 }
 
-// NormalizeClock converts a time of day to UTC. A value that carries no zone
-// is already UTC by definition, and is only reformatted; a value that carries
-// one is converted. The second result is false when the input is not a time at
-// all, in which case the caller leaves it alone.
+// NormalizeClock reduces a time of day to HH:MM:SS. It is wall-clock time:
+// "21:00" means nine in the evening by the clock on the wall, wherever the
+// house stands, so an offset is dropped rather than applied. Converting it
+// would bake today's offset into the value and let a change of zone move
+// bedtime. The second result is false when the input is not a time at all, in
+// which case the caller leaves it alone.
 func NormalizeClock(raw string) (string, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -33,14 +35,14 @@ func NormalizeClock(raw string) (string, bool) {
 		if err != nil {
 			continue
 		}
-		return t.UTC().Format("15:04:05"), true
+		return t.Format("15:04:05"), true
 	}
 	return "", false
 }
 
-// NormalizeValue returns value with its clock in UTC. The map is copied only
-// when something actually changes, so an attribute that holds no time, or one
-// already in UTC, is passed through untouched.
+// NormalizeValue returns value with its clock reduced to HH:MM:SS. The map is
+// copied only when something actually changes, so an attribute that holds no
+// time, or one already in that shape, is passed through untouched.
 func NormalizeValue(value map[string]interface{}) (map[string]interface{}, bool) {
 	raw, ok := value[clockKey].(string)
 	if !ok {

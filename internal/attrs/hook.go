@@ -7,11 +7,11 @@ import (
 	"github.com/davehornigan/hassio-attributes/ent/hook"
 )
 
-// NormalizeHook stores every clock in UTC, whichever way the write arrived:
-// the GraphQL API, or a command from Home Assistant. A caller may send
-// "21:00:00+03:00"; what lands in the row is 18:00:00, because this service
-// keeps instants in UTC and leaves the question of which zone to show them in
-// to whoever displays them.
+// NormalizeHook stores every clock as plain HH:MM:SS, whichever way the write
+// arrived: the GraphQL API, or a command from Home Assistant. A time of day is
+// wall-clock time and carries no zone, so an offset a caller sends is dropped,
+// not applied. Instants are a different matter: created_at and the rest are
+// stored and returned in UTC.
 func NormalizeHook() ent.Hook {
 	return hook.On(func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {

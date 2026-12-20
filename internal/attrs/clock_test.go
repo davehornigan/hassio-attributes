@@ -7,18 +7,17 @@ func TestNormalizeClock(t *testing.T) {
 		in, want string
 		ok       bool
 	}{
-		// An offset is converted: this is the whole point.
-		{"21:00:00+03:00", "18:00:00", true},
-		{"21:00+03:00", "18:00:00", true},
-		{"00:30:00+03:00", "21:30:00", true}, // wraps to the previous day
-		{"21:00:00-05:00", "02:00:00", true},
-		// No offset means UTC already.
+		// An offset is dropped, not applied: bedtime is wall-clock time.
+		{"21:00:00+03:00", "21:00:00", true},
+		{"21:00+03:00", "21:00:00", true},
+		{"00:30:00+03:00", "00:30:00", true},
+		{"21:00:00-05:00", "21:00:00", true},
 		{"21:00:00", "21:00:00", true},
 		{"21:00", "21:00:00", true},
 		{"21:00:00Z", "21:00:00", true},
 		{" 08:00:00 ", "08:00:00", true},
 		// A full timestamp is accepted too, and only its clock is kept.
-		{"2026-12-20T21:00:00+03:00", "18:00:00", true},
+		{"2026-12-20T21:00:00+03:00", "21:00:00", true},
 		// Not a time: left to the caller.
 		{"", "", false},
 		{"tomorrow", "", false},
@@ -35,10 +34,10 @@ func TestNormalizeValueLeavesTheRestAlone(t *testing.T) {
 	in := map[string]interface{}{"time": "21:00:00+03:00", "onlyFridays": true}
 	out, changed := NormalizeValue(in)
 	if !changed {
-		t.Fatal("want the clock converted")
+		t.Fatal("want the offset dropped")
 	}
-	if out["time"] != "18:00:00" {
-		t.Errorf("clock not converted: %v", out["time"])
+	if out["time"] != "21:00:00" {
+		t.Errorf("wall clock not preserved: %v", out["time"])
 	}
 	if out["onlyFridays"] != true {
 		t.Errorf("neighbour lost: %v", out)

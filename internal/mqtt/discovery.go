@@ -58,9 +58,18 @@ func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Co
 	stateTopic := t.state(a.UserID, a.AttributeName)
 
 	valueTemplate := "{{ value_json.value }}"
-	if k == kindBool {
+	switch {
+	case k == kindBool:
 		// Rendering a Python bool would yield True/False; HA wants ON/OFF.
 		valueTemplate = "{{ 'ON' if value_json.value else 'OFF' }}"
+	case k == kindTime && !writable:
+		// A stored time of day is wall-clock time with no zone. The sensor
+		// shows it through the timestamp device class, which wants a full
+		// datetime, so Home Assistant builds the moment itself with today_at:
+		// it is the one that knows which zone the house is in. Doing it here
+		// would freeze today's offset into the state and move bedtime the day
+		// the house changes zone.
+		valueTemplate = "{{ today_at(value_json.time).isoformat() }}"
 	}
 
 	name := a.DisplayName

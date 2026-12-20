@@ -78,3 +78,44 @@ func TestDisplayNameOverridesTheDerivedName(t *testing.T) {
 		t.Fatalf("explicit name: want %q, got %q", "Sick Leave", cfg["name"])
 	}
 }
+
+// The moment is built in Home Assistant, not here: it knows the house's zone,
+// and a moment built here would freeze today's offset into a retained state.
+func TestReadOnlyTimeLetsHomeAssistantBuildTheMoment(t *testing.T) {
+	a := &ent.Attribute{
+		UserID:        "u",
+		AttributeName: "sleep_time",
+		Writable:      false,
+		JSONValue:     map[string]interface{}{"time": "21:00:00"},
+	}
+	c, cfg := buildDiscovery(a, "Dave", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
+	if c != ComponentSensor {
+		t.Fatalf("want a sensor, got %s", c)
+	}
+	if cfg["value_template"] != "{{ today_at(value_json.time).isoformat() }}" {
+		t.Errorf("want today_at in the template, got %v", cfg["value_template"])
+	}
+	if cfg["device_class"] != "timestamp" {
+		t.Errorf("want the timestamp device class, got %v", cfg["device_class"])
+	}
+}
+
+// A writable time is a time entity, which takes a bare clock and no template.
+func TestWritableTimeKeepsThePlainTemplate(t *testing.T) {
+	a := &ent.Attribute{
+		UserID:        "u",
+		AttributeName: "sleep_time",
+		Writable:      true,
+		JSONValue:     map[string]interface{}{"time": "21:00:00"},
+	}
+	c, cfg := buildDiscovery(a, "Dave", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
+	if c != ComponentTime {
+		t.Fatalf("want a time entity, got %s", c)
+	}
+	if cfg["value_template"] != "{{ value_json.value }}" {
+		t.Errorf("want the plain template, got %v", cfg["value_template"])
+	}
+	if _, ok := cfg["device_class"]; ok {
+		t.Errorf("a time entity takes no device class: %v", cfg["device_class"])
+	}
+}
