@@ -99,7 +99,7 @@ func (r *mutationResolver) SetNumberAttribute(ctx context.Context, input SetNumb
 		return nil, err
 	}
 
-	// Only the value key is written: a neighbouring onlyFridays stays.
+	// Only the value key is written: a neighbouring only_fridays stays.
 	next := make(map[string]interface{}, len(current.JSONValue)+1)
 	for k, v := range current.JSONValue {
 		next[k] = v

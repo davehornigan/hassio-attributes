@@ -31,7 +31,7 @@ func TestNormalizeClock(t *testing.T) {
 }
 
 func TestNormalizeValueLeavesTheRestAlone(t *testing.T) {
-	in := map[string]interface{}{"time": "21:00:00+03:00", "onlyFridays": true}
+	in := map[string]interface{}{"time": "21:00:00+03:00", "only_fridays": true}
 	out, changed := NormalizeValue(in)
 	if !changed {
 		t.Fatal("want the offset dropped")
@@ -39,7 +39,7 @@ func TestNormalizeValueLeavesTheRestAlone(t *testing.T) {
 	if out["time"] != "21:00:00" {
 		t.Errorf("wall clock not preserved: %v", out["time"])
 	}
-	if out["onlyFridays"] != true {
+	if out["only_fridays"] != true {
 		t.Errorf("neighbour lost: %v", out)
 	}
 	// The caller's map is not modified in place.

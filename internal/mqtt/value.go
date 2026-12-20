@@ -26,7 +26,7 @@ const (
 // Keys used by the two shapes that exist in the database:
 //
 //	{"value": false} / {"value": 0}
-//	{"onlyFridays": false, "time": "22:00:00"}
+//	{"only_fridays": false, "time": "22:00:00"}
 const (
 	keyValue = "value"
 	keyTime  = "time"
@@ -104,7 +104,7 @@ func writableSupported(k kind) bool { return k != kindJSON }
 
 // envelope is what goes on the state topic. It carries the value under a
 // stable key plus everything else the attribute holds, so extra fields such as
-// onlyFridays arrive as entity attributes without needing their own entity.
+// only_fridays arrive as entity attributes without needing their own entity.
 //
 // Home Assistant caps a state at 255 characters, which is why a JSON attribute
 // publishes a short placeholder and leaves the payload to the attributes.
@@ -135,7 +135,7 @@ func envelope(a *ent.Attribute) ([]byte, error) {
 
 // applyCommand folds an incoming payload from Home Assistant back into the
 // stored JSON. Other keys are preserved: a time entity must not drop
-// onlyFridays just because the time was changed.
+// only_fridays just because the time was changed.
 func applyCommand(a *ent.Attribute, payload []byte) (map[string]interface{}, error) {
 	next := make(map[string]interface{}, len(a.JSONValue)+1)
 	for k, v := range a.JSONValue {

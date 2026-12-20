@@ -49,7 +49,7 @@ func TestCommandDoesNotStoreEnvelopeMetadata(t *testing.T) {
 		ID:            uuid.New(),
 		UserID:        "u",
 		AttributeName: "sleep_time",
-		JSONValue:     map[string]interface{}{"time": "21:00:00", "onlyFridays": false},
+		JSONValue:     map[string]interface{}{"time": "21:00:00", "only_fridays": false},
 	}
 
 	next, err := applyCommand(a, []byte("23:30:00"))
@@ -61,7 +61,7 @@ func TestCommandDoesNotStoreEnvelopeMetadata(t *testing.T) {
 			t.Errorf("%q leaked into the stored value: %v", key, next)
 		}
 	}
-	if next["time"] != "23:30:00" || next["onlyFridays"] != false {
+	if next["time"] != "23:30:00" || next["only_fridays"] != false {
 		t.Fatalf("the other keys must survive: %v", next)
 	}
 }
@@ -75,7 +75,7 @@ func TestTimePublishesTheStoredClock(t *testing.T) {
 		UserID:        "u",
 		AttributeName: "sleep_time",
 		Writable:      false,
-		JSONValue:     map[string]interface{}{"time": "21:00:00", "onlyFridays": false},
+		JSONValue:     map[string]interface{}{"time": "21:00:00", "only_fridays": false},
 	}
 
 	raw, err := envelope(a)
@@ -93,7 +93,7 @@ func TestTimePublishesTheStoredClock(t *testing.T) {
 		t.Errorf("time key lost: %v", got["time"])
 	}
 	// Keys travel as stored, with no rewriting on the way out.
-	if got["onlyFridays"] != false {
+	if got["only_fridays"] != false {
 		t.Errorf("stored key must reach Home Assistant unchanged: %v", got)
 	}
 }
@@ -120,23 +120,42 @@ func TestWritableTimeStaysAClock(t *testing.T) {
 	}
 }
 
-// Keys are never rewritten, in either direction.
-func TestCommandKeepsStoredSpelling(t *testing.T) {
+// Keys are never rewritten, in either direction: a value spelled one way in
+// the database reaches Home Assistant spelled the same way, and comes back the
+// same way again. Deliberately uses a camelCase key the service does not know,
+// so the test keeps its meaning whatever the real attributes are called.
+func TestKeysAreNeverRewritten(t *testing.T) {
 	a := &ent.Attribute{
 		ID:            uuid.New(),
 		UserID:        "u",
 		AttributeName: "sleep_time",
 		Writable:      true,
-		JSONValue:     map[string]interface{}{"time": "21:00:00", "onlyFridays": true},
+		JSONValue:     map[string]interface{}{"time": "21:00:00", "someFlag": true},
 	}
+
+	raw, err := envelope(a)
+	if err != nil {
+		t.Fatalf("envelope: %v", err)
+	}
+	var published map[string]interface{}
+	if err := json.Unmarshal(raw, &published); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if published["someFlag"] != true {
+		t.Errorf("key was rewritten on the way out: %v", published)
+	}
+	if _, ok := published["some_flag"]; ok {
+		t.Errorf("a snake_case twin appeared: %v", published)
+	}
+
 	next, err := applyCommand(a, []byte("22:15:00"))
 	if err != nil {
 		t.Fatalf("applyCommand: %v", err)
 	}
-	if next["onlyFridays"] != true {
+	if next["someFlag"] != true {
 		t.Errorf("stored key was renamed: %v", next)
 	}
-	if _, ok := next["only_fridays"]; ok {
-		t.Errorf("key was rewritten: %v", next)
+	if _, ok := next["some_flag"]; ok {
+		t.Errorf("key was rewritten on the way in: %v", next)
 	}
 }
