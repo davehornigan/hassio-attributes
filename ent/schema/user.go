@@ -13,9 +13,22 @@ type User struct {
 
 func (User) Fields() []ent.Field {
 	return []ent.Field{
+		// The Home Assistant user id (32 hex), which is also what
+		// attributes.user_id holds.
 		field.String("external_id").NotEmpty().Unique().Annotations(
 			entgql.QueryField(),
 			entgql.OrderField("ExternalID"),
+		),
+
+		// Human readable name, used for the device an attribute hangs off in
+		// Home Assistant. Filled by the person sync and editable by hand.
+		field.String("display_name").Optional().Annotations(
+			entgql.OrderField("DISPLAY_NAME"),
+		),
+
+		// When the sync last confirmed this user against Home Assistant.
+		field.Time("synced_at").Optional().Nillable().Annotations(
+			entgql.OrderField("SYNCED_AT"),
 		),
 	}
 }
