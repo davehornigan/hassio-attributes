@@ -1,0 +1,102 @@
+package mqtt
+
+import (
+	"strings"
+
+	"github.com/davehornigan/hassio-attributes/ent"
+)
+
+const (
+	payloadAvailable    = "online"
+	payloadNotAvailable = "offline"
+	// Home Assistant stores a state as a string of at most 255 characters.
+	maxTextLength = 255
+)
+
+// entityName turns attribute_name into something readable. Home Assistant
+// prefixes it with the device name, so "sick_leave" shows up as "Dave Sick
+// leave".
+func entityName(attrName string) string {
+	parts := strings.FieldsFunc(attrName, func(r rune) bool { return r == '_' || r == '-' })
+	if len(parts) == 0 {
+		return attrName
+	}
+	for i, p := range parts {
+		if i == 0 && len(p) > 0 {
+			parts[i] = strings.ToUpper(p[:1]) + p[1:]
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// buildDiscovery renders the config payload for one attribute and reports the
+// component it belongs to, which decides the discovery topic.
+func buildDiscovery(a *ent.Attribute, deviceName string, t topics) (Component, map[string]interface{}) {
+	k := resolveKind(a)
+	writable := a.Writable && writableSupported(k)
+	c := component(k, writable)
+
+	stateTopic := t.state(a.UserID, a.AttributeName)
+
+	valueTemplate := "{{ value_json.value }}"
+	if k == kindBool {
+		// Rendering a Python bool would yield True/False; HA wants ON/OFF.
+		valueTemplate = "{{ 'ON' if value_json.value else 'OFF' }}"
+	}
+
+	cfg := map[string]interface{}{
+		"name":                     entityName(a.AttributeName),
+		"unique_id":                uniqueID(a.UserID, a.AttributeName),
+		"state_topic":              stateTopic,
+		"value_template":           valueTemplate,
+		"json_attributes_topic":    stateTopic,
+		"json_attributes_template": "{{ value_json | tojson }}",
+		"availability_topic":       t.availability(),
+		"payload_available":        payloadAvailable,
+		"payload_not_available":    payloadNotAvailable,
+		"device": map[string]interface{}{
+			"identifiers":  []string{t.nodeID(a.UserID)},
+			"name":         deviceName,
+			"manufacturer": "hassio-attributes",
+		},
+	}
+
+	if a.Icon != "" {
+		cfg["icon"] = a.Icon
+	}
+	if a.Unit != "" {
+		cfg["unit_of_measurement"] = a.Unit
+	}
+	if a.DeviceClass != "" {
+		cfg["device_class"] = a.DeviceClass
+	}
+	// state_class is what puts a numeric entity into long-term statistics, so
+	// it only makes sense on a sensor.
+	if a.StateClass != "" && c == ComponentSensor {
+		cfg["state_class"] = a.StateClass
+	}
+
+	if writable {
+		cfg["command_topic"] = t.command(a.UserID, a.AttributeName)
+		// Report the value only once it has been stored, so a failed write
+		// does not leave Home Assistant showing something the database does
+		// not have.
+		cfg["optimistic"] = false
+		cfg["retain"] = false
+
+		switch c {
+		case ComponentNumber:
+			if a.ValueMin != 0 || a.ValueMax != 0 {
+				cfg["min"] = a.ValueMin
+				cfg["max"] = a.ValueMax
+			}
+			if a.ValueStep != 0 {
+				cfg["step"] = a.ValueStep
+			}
+		case ComponentText:
+			cfg["max"] = maxTextLength
+		}
+	}
+
+	return c, cfg
+}

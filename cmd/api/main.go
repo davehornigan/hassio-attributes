@@ -21,12 +21,17 @@ import (
 
 	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/graph"
+	mqttpub "github.com/davehornigan/hassio-attributes/internal/mqtt"
 )
 
-var dbCfg config.DatabaseConfig
+var (
+	dbCfg   config.DatabaseConfig
+	mqttCfg config.MqttConfig
+)
 
 func init() {
 	config.LoadConfig(&dbCfg)
+	config.LoadConfig(&mqttCfg)
 }
 
 func main() {
@@ -45,6 +50,25 @@ func main() {
 
 	if err := client.Schema.Create(context.Background()); err != nil {
 		log.WithError(err).Fatal("failed creating schema")
+	}
+
+	// Mirror attributes into Home Assistant over MQTT discovery. Disabled by
+	// default: while the REST poll in packages/people is still the source of
+	// truth, only one instance should be publishing.
+	if mqttCfg.Enabled {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		publisher := mqttpub.New(client, mqttCfg, log.WithField("component", "mqtt"))
+		client.Attribute.Use(publisher.Hook())
+
+		go func() {
+			if err := publisher.Run(ctx); err != nil {
+				log.WithError(err).Error("mqtt publisher stopped")
+			}
+		}()
+	} else {
+		log.Info("mqtt publishing is disabled (MQTT_ENABLED)")
 	}
 
 	// Setup Fiber app
