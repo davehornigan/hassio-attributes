@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"hassio-attributes/pkg/config"
+	"github.com/davehornigan/hassio-attributes/pkg/config"
 )
 
 type TestConfig struct {
@@ -32,7 +32,7 @@ func TestLoadConfig(t *testing.T) {
 	_ = os.Setenv("PORT", "5050")
 	_ = os.Setenv("SECRET", "supersecret")
 
-	cfg := config.LoadConfig(TestConfig{})
+	cfg := config.LoadConfig(&TestConfig{})
 
 	require.Equal(t, "TestApp", cfg.AppName)
 	require.Equal(t, 5050, cfg.Port)
