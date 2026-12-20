@@ -58,7 +58,10 @@ func loadDotEnvFile(filename string) error {
 		return fmt.Errorf("is a directory")
 	}
 
-	if err := godotenv.Overload(filename); err != nil {
+	// Load, not Overload: a variable already present in the environment wins
+	// over the file. In a container the Deployment must be the source of
+	// truth, and a stray .env must never silently redirect the service.
+	if err := godotenv.Load(filename); err != nil {
 		return fmt.Errorf("load failed: %w", err)
 	}
 

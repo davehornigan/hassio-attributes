@@ -1,0 +1,27 @@
+# Secrets and local environment: these must never reach a build context.
+.env
+.env.*
+.credentials
+secrets
+
+# VCS and tooling
+.git
+.gitignore
+.github
+.idea
+.claude
+.agents
+
+# Local development and build output
+tmp
+bin
+.air.toml
+Makefile
+compose.yaml
+compose.yml
+docker-compose*.yml
+docker-compose*.yaml
+
+# Docs
+docs
+*.md
