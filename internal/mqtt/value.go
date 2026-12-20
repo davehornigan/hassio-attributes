@@ -26,10 +26,12 @@ const (
 // Keys used by the two shapes that exist in the database:
 //
 //	{"value": false} / {"value": 0}
-//	{"only_fridays": false, "time": "22:00:00"}
+//	{"value": "22:00:00"}
 const (
 	keyValue = "value"
 	keyTime  = "time"
+	// keyOnlyFridays is a leftover of the shape times used to be stored in.
+	keyOnlyFridays = "only_fridays"
 )
 
 // resolveKind honours an explicit value_type and falls back to inspecting the
@@ -52,6 +54,7 @@ func resolveKind(a *ent.Attribute) kind {
 }
 
 func detectKind(v map[string]interface{}) kind {
+	// A legacy row that still keeps its clock under "time".
 	if s, ok := v[keyTime].(string); ok && s != "" {
 		return kindTime
 	}
@@ -115,7 +118,11 @@ func envelope(a *ent.Attribute) ([]byte, error) {
 	}
 	switch resolveKind(a) {
 	case kindTime:
-		out[keyValue] = a.JSONValue[keyTime]
+		// Stored like every other type; the legacy key is read for rows
+		// written before that was true.
+		if _, ok := a.JSONValue[keyValue]; !ok {
+			out[keyValue] = a.JSONValue[keyTime]
+		}
 	case kindJSON:
 		out[keyValue] = "object"
 	default:
@@ -169,7 +176,12 @@ func applyCommand(a *ent.Attribute, payload []byte) (map[string]interface{}, err
 		if _, err := time.Parse("15:04:05", raw); err != nil {
 			return nil, fmt.Errorf("not a HH:MM:SS payload: %q", raw)
 		}
-		next[keyTime] = raw
+		next[keyValue] = raw
+		// A row still in the old shape leaves it here, rather than keeping
+		// two clocks that can drift apart, and drops the flag that used to
+		// travel beside it.
+		delete(next, keyTime)
+		delete(next, keyOnlyFridays)
 	case kindString:
 		next[keyValue] = raw
 	default:

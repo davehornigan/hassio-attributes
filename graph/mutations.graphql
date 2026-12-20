@@ -15,6 +15,18 @@ type Mutation {
     resetting a streak; adjustAttribute changes the value that is there.
     """
     setNumberAttribute(input: SetNumberAttributeInput!): Attribute!
+    """
+    Writes a boolean attribute, addressed by person and name.
+    Fails if the attribute is not a boolean: changing an attribute's type
+    would move its entity to another domain and break every dashboard
+    pointing at the old entity id.
+    """
+    setBoolAttribute(input: SetBoolAttributeInput!): Attribute!
+    """
+    Writes a time attribute. The clock is wall-clock time and carries no
+    zone; an offset sent here is dropped, not applied.
+    """
+    setTimeAttribute(input: SetTimeAttributeInput!): Attribute!
     """Removes an attribute and retracts its Home Assistant entity."""
     deleteAttribute(id: ID!): Attribute!
     """Pulls the people from Home Assistant into the users table right now."""
@@ -53,4 +65,21 @@ input SetNumberAttributeInput {
     userID: String!
     attributeName: String!
     value: Float!
+}
+
+"""Which attribute to write, and what to put in it."""
+input SetBoolAttributeInput {
+    """Home Assistant user id the attribute belongs to."""
+    userID: String!
+    attributeName: String!
+    value: Boolean!
+}
+
+"""Which attribute to write, and what time to put in it."""
+input SetTimeAttributeInput {
+    """Home Assistant user id the attribute belongs to."""
+    userID: String!
+    attributeName: String!
+    """HH:MM:SS or HH:MM. An offset is accepted and dropped."""
+    time: String!
 }

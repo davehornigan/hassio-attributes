@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/davehornigan/hassio-attributes/ent"
+	"github.com/davehornigan/hassio-attributes/ent/attribute"
 	"github.com/davehornigan/hassio-attributes/ent/hook"
 )
 
@@ -22,9 +23,35 @@ func NormalizeHook() ent.Hook {
 			if value, exists := am.JSONValue(); exists {
 				if normalized, changed := NormalizeValue(value); changed {
 					am.SetJSONValue(normalized)
+					value = normalized
+				}
+				// Refuse a value that does not match the declared type,
+				// whichever path the write came from.
+				if vt, ok := declaredType(ctx, am); ok {
+					if err := Check(vt, value); err != nil {
+						return nil, err
+					}
 				}
 			}
 			return next.Mutate(ctx, m)
 		})
 	}, ent.OpCreate|ent.OpUpdate|ent.OpUpdateOne)
+}
+
+// declaredType is the type the write will leave the row with: the one being
+// set, or the one already stored. Reports false when neither is known, which
+// is the case for a create that leaves value_type at its default.
+func declaredType(ctx context.Context, am *ent.AttributeMutation) (attribute.ValueType, bool) {
+	if vt, exists := am.ValueType(); exists {
+		return vt, vt != attribute.ValueTypeAuto
+	}
+	id, ok := am.ID()
+	if !ok {
+		return "", false
+	}
+	current, err := am.Client().Attribute.Get(ctx, id)
+	if err != nil {
+		return "", false
+	}
+	return current.ValueType, current.ValueType != attribute.ValueTypeAuto
 }

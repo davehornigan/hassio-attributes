@@ -6,8 +6,13 @@ import (
 	"time"
 )
 
-// clockKey is the key a time-of-day attribute stores its clock under.
-const clockKey = "time"
+// clockKey is the key every attribute stores its value under, times included:
+// a time of day is stored like any other type.
+const clockKey = "value"
+
+// legacyClockKey is where times used to live, beside an only_fridays flag.
+// Read for as long as rows written before the change are still around.
+const legacyClockKey = "time"
 
 // clockLayouts are accepted on input, offset-bearing first so "21:00:00+03:00"
 // is not mistaken for a bare clock.
@@ -44,7 +49,12 @@ func NormalizeClock(raw string) (string, bool) {
 // copied only when something actually changes, so an attribute that holds no
 // time, or one already in that shape, is passed through untouched.
 func NormalizeValue(value map[string]interface{}) (map[string]interface{}, bool) {
-	raw, ok := value[clockKey].(string)
+	key := clockKey
+	raw, ok := value[key].(string)
+	if !ok {
+		key = legacyClockKey
+		raw, ok = value[key].(string)
+	}
 	if !ok {
 		return value, false
 	}
@@ -56,6 +66,6 @@ func NormalizeValue(value map[string]interface{}) (map[string]interface{}, bool)
 	for k, v := range value {
 		next[k] = v
 	}
-	next[clockKey] = normalized
+	next[key] = normalized
 	return next, true
 }

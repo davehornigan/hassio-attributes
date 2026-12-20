@@ -10,6 +10,7 @@ import (
 
 	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/ent/attribute"
+	"github.com/davehornigan/hassio-attributes/internal/attrs"
 	"github.com/davehornigan/hassio-attributes/internal/helpers"
 )
 
@@ -114,6 +115,32 @@ func (r *mutationResolver) SetNumberAttribute(ctx context.Context, input SetNumb
 		return nil, err
 	}
 	return updated, nil
+}
+
+// SetBoolAttribute is the resolver for the setBoolAttribute field.
+func (r *mutationResolver) SetBoolAttribute(ctx context.Context, input SetBoolAttributeInput) (*ent.Attribute, error) {
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) map[string]interface{} {
+		next := copyValue(current)
+		next["value"] = input.Value
+		return next
+	})
+}
+
+// SetTimeAttribute is the resolver for the setTimeAttribute field.
+func (r *mutationResolver) SetTimeAttribute(ctx context.Context, input SetTimeAttributeInput) (*ent.Attribute, error) {
+	clock, ok := attrs.NormalizeClock(input.Time)
+	if !ok {
+		return nil, fmt.Errorf("not a time of day: %q", input.Time)
+	}
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) map[string]interface{} {
+		next := copyValue(current)
+		next["value"] = clock
+		// A time is stored like every other type now. Rows written before
+		// that leave their old keys here.
+		delete(next, "time")
+		delete(next, "only_fridays")
+		return next
+	})
 }
 
 // DeleteAttribute is the resolver for the deleteAttribute field.

@@ -2,3 +2,18 @@ extend type Query {
     """Returns the literal string 'pong'."""
     ping: String!
 }
+
+"""
+Any JSON value: a boolean, a number, a string, or an object for a composite
+type such as a time of day.
+"""
+scalar Any
+
+extend type Attribute {
+    """
+    The value itself, shaped by valueType: a boolean, a number, a string, or
+    an object for a time. Prefer it to jsonValue, which wraps everything in
+    {"value": ...} and is on its way out.
+    """
+    value: Any
+}

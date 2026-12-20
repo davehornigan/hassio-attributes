@@ -61,8 +61,16 @@ func TestCommandDoesNotStoreEnvelopeMetadata(t *testing.T) {
 			t.Errorf("%q leaked into the stored value: %v", key, next)
 		}
 	}
-	if next["time"] != "23:30:00" || next["only_fridays"] != false {
-		t.Fatalf("the other keys must survive: %v", next)
+	// A time is stored like every other type now, and a row written in the
+	// old shape leaves that shape behind rather than keeping two clocks.
+	if next["value"] != "23:30:00" {
+		t.Fatalf("the clock belongs under value: %v", next)
+	}
+	if _, ok := next["time"]; ok {
+		t.Errorf("the old clock key must go: %v", next)
+	}
+	if _, ok := next["only_fridays"]; ok {
+		t.Errorf("the old flag must go: %v", next)
 	}
 }
 

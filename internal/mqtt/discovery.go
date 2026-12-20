@@ -71,7 +71,7 @@ func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Co
 		// it is the one that knows which zone the house is in. Doing it here
 		// would freeze today's offset into the state and move bedtime the day
 		// the house changes zone.
-		valueTemplate = "{{ today_at(value_json.time).isoformat() }}"
+		valueTemplate = "{{ today_at(value_json.value).isoformat() }}"
 	}
 
 	// The attribute's part only. Home Assistant puts the device name in front

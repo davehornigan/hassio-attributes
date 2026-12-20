@@ -103,7 +103,7 @@ func TestReadOnlyTimeLetsHomeAssistantBuildTheMoment(t *testing.T) {
 	if c != ComponentSensor {
 		t.Fatalf("want a sensor, got %s", c)
 	}
-	if cfg["value_template"] != "{{ today_at(value_json.time).isoformat() }}" {
+	if cfg["value_template"] != "{{ today_at(value_json.value).isoformat() }}" {
 		t.Errorf("want today_at in the template, got %v", cfg["value_template"])
 	}
 	if cfg["device_class"] != "timestamp" {

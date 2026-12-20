@@ -6,7 +6,15 @@ package graph
 
 import (
 	"context"
+
+	"github.com/davehornigan/hassio-attributes/ent"
+	"github.com/davehornigan/hassio-attributes/internal/attrs"
 )
+
+// Value is the resolver for the value field.
+func (r *attributeResolver) Value(ctx context.Context, obj *ent.Attribute) (any, error) {
+	return attrs.Value(obj.ValueType, obj.JSONValue), nil
+}
 
 // Ping is the resolver for the ping field.
 func (r *queryResolver) Ping(ctx context.Context) (string, error) {
