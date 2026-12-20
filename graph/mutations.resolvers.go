@@ -22,19 +22,10 @@ func (r *mutationResolver) UpdateAttribute(ctx context.Context, id string, input
 	if err != nil {
 		return nil, err
 	}
-	update := r.Client.Attribute.UpdateOneID(*uid)
-
-	if input.UserID != nil {
-		update.SetUserID(*input.UserID)
-	}
-	if input.AttributeName != nil {
-		update.SetAttributeName(*input.AttributeName)
-	}
-	if input.JSONValue != nil {
-		update.SetJSONValue(input.JSONValue)
-	}
-
-	return update.Save(ctx)
+	// SetInput applies every field the input carries, including the ones
+	// added for MQTT exposure. Listing them by hand meant a new field was
+	// silently ignored by this mutation.
+	return r.Client.Attribute.UpdateOneID(*uid).SetInput(input).Save(ctx)
 }
 
 // CreateUser is the resolver for the createUser field.
