@@ -80,6 +80,42 @@ func (r *mutationResolver) AdjustAttribute(ctx context.Context, input AdjustAttr
 	return updated, nil
 }
 
+// SetNumberAttribute is the resolver for the setNumberAttribute field.
+func (r *mutationResolver) SetNumberAttribute(ctx context.Context, input SetNumberAttributeInput) (*ent.Attribute, error) {
+	tx, err := r.Client.Tx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		// Rollback is a no-op once the transaction is committed.
+		_ = tx.Rollback()
+	}()
+
+	current, err := tx.Attribute.Query().
+		Where(attribute.UserID(input.UserID), attribute.AttributeName(input.AttributeName)).
+		ForUpdate().
+		Only(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// Only the value key is written: a neighbouring onlyFridays stays.
+	next := make(map[string]interface{}, len(current.JSONValue)+1)
+	for k, v := range current.JSONValue {
+		next[k] = v
+	}
+	next["value"] = storeNumber(input.Value)
+
+	updated, err := tx.Attribute.UpdateOneID(current.ID).SetJSONValue(next).Save(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
 // DeleteAttribute is the resolver for the deleteAttribute field.
 func (r *mutationResolver) DeleteAttribute(ctx context.Context, id string) (*ent.Attribute, error) {
 	uid, err := helpers.UUIDFromString(id)

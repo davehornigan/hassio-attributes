@@ -8,6 +8,13 @@ type Mutation {
     leaves a window where two rewards in the same second lose one of them.
     """
     adjustAttribute(input: AdjustAttributeInput!): Attribute!
+    """
+    Writes a numeric attribute outright, addressed the way a Home Assistant
+    script knows it: by person and name, with no row id to look up. Use it
+    where the script sets a value regardless of what is there, such as
+    resetting a streak; adjustAttribute changes the value that is there.
+    """
+    setNumberAttribute(input: SetNumberAttributeInput!): Attribute!
     """Removes an attribute and retracts its Home Assistant entity."""
     deleteAttribute(id: ID!): Attribute!
     """Pulls the people from Home Assistant into the users table right now."""
@@ -38,4 +45,12 @@ input AdjustAttributeInput {
     min: Float
     """Clamp the result from above."""
     max: Float
+}
+
+"""Which attribute to write, and what number to put in it."""
+input SetNumberAttributeInput {
+    """Home Assistant user id the attribute belongs to."""
+    userID: String!
+    attributeName: String!
+    value: Float!
 }
