@@ -30,6 +30,7 @@ type Publisher struct {
 	cfg    config.MqttConfig
 	topics topics
 	names  map[string]string
+	slugs  map[string]string
 	log    *logrus.Entry
 
 	cm *autopaho.ConnectionManager
@@ -182,7 +183,7 @@ func (p *Publisher) PublishAttribute(ctx context.Context, a *ent.Attribute) erro
 			Warn("mqtt: writable is not supported for a JSON value, publishing read-only")
 	}
 
-	c, cfg := buildDiscovery(a, p.deviceName(a.UserID), p.topics)
+	c, cfg := buildDiscovery(a, p.deviceName(a.UserID), p.userSlug(a.UserID), p.topics)
 
 	payload, err := jsonMarshal(cfg)
 	if err != nil {
@@ -349,13 +350,18 @@ func (p *Publisher) refreshNames(ctx context.Context) {
 		return
 	}
 	names := make(map[string]string, len(users))
+	slugs := make(map[string]string, len(users))
 	for _, u := range users {
 		if u.DisplayName != "" {
 			names[u.ExternalID] = u.DisplayName
 		}
+		if u.Slug != "" {
+			slugs[u.ExternalID] = u.Slug
+		}
 	}
 	p.mu.Lock()
 	p.names = names
+	p.slugs = slugs
 	p.mu.Unlock()
 }
 
@@ -368,4 +374,12 @@ func (p *Publisher) deviceName(userID string) string {
 		return n
 	}
 	return userID
+}
+
+// userSlug is empty when the user has not been synced from Home Assistant:
+// then HA picks the entity id itself, as it did before.
+func (p *Publisher) userSlug(userID string) string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.slugs[userID]
 }

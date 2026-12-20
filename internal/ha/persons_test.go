@@ -79,8 +79,8 @@ func TestFetchPersonsReturnsOnlyPeopleWithLogins(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, []ha.Person{
-		{UserID: "0870cc52019f46f696e3817c2b27d9d0", Name: "Dave Hornigan"},
-		{UserID: "45640a935f714f768c5e23ad891b1668", Name: "Yaroslav"},
+		{UserID: "0870cc52019f46f696e3817c2b27d9d0", Name: "Dave Hornigan", Slug: "dave"},
+		{UserID: "45640a935f714f768c5e23ad891b1668", Name: "Yaroslav", Slug: "yaroslav"},
 	}, got, "a person without user_id and a non-person entity must be skipped")
 }
 
@@ -115,7 +115,7 @@ func TestFetchPersonsSurvivesForeignNumericUserID(t *testing.T) {
 	got, err := ha.Client{WSURL: wsURL(srv), Token: "good-token"}.FetchPersons(ctx)
 	require.NoError(t, err, "a foreign entity must not fail the sync")
 	require.Equal(t, []ha.Person{
-		{UserID: "0870cc52019f46f696e3817c2b27d9d0", Name: "Dave Hornigan"},
+		{UserID: "0870cc52019f46f696e3817c2b27d9d0", Name: "Dave Hornigan", Slug: "dave"},
 	}, got)
 }
 
@@ -135,6 +135,6 @@ func TestFetchPersonsSkipsUnreadablePerson(t *testing.T) {
 	got, err := ha.Client{WSURL: wsURL(srv), Token: "good-token"}.FetchPersons(ctx)
 	require.NoError(t, err)
 	require.Equal(t, []ha.Person{
-		{UserID: "0870cc52019f46f696e3817c2b27d9d0", Name: "Dave Hornigan"},
+		{UserID: "0870cc52019f46f696e3817c2b27d9d0", Name: "Dave Hornigan", Slug: "dave"},
 	}, got, "the readable person must survive an unreadable one")
 }

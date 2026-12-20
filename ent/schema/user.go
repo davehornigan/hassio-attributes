@@ -27,6 +27,11 @@ func (User) Fields() []ent.Field {
 		),
 
 		// When the sync last confirmed this user against Home Assistant.
+		// Slug is the person entity's suffix in Home Assistant ("dave" from
+		// person.dave). Entity ids there are built from it, so publishing
+		// must reuse it or dashboards lose their entities.
+		field.String("slug").Optional().
+			Annotations(entgql.OrderField("SLUG")),
 		field.Time("synced_at").Optional().Nillable().Annotations(
 			entgql.OrderField("SYNCED_AT"),
 		),

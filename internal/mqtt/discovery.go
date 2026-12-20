@@ -31,7 +31,22 @@ func entityName(attrName string) string {
 
 // buildDiscovery renders the config payload for one attribute and reports the
 // component it belongs to, which decides the discovery topic.
-func buildDiscovery(a *ent.Attribute, deviceName string, t topics) (Component, map[string]interface{}) {
+// objectID is the entity id suffix Home Assistant should use. Without it HA
+// derives one from the device and entity names, which does not survive a
+// device being renamed and does not match the entities these attributes
+// replace.
+func objectID(userSlug string, a *ent.Attribute) string {
+	if userSlug == "" {
+		return ""
+	}
+	name := a.EntitySlug
+	if name == "" {
+		name = a.AttributeName
+	}
+	return userSlug + "_" + name
+}
+
+func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Component, map[string]interface{}) {
 	k := resolveKind(a)
 	writable := a.Writable && writableSupported(k)
 	c := component(k, writable)
@@ -44,8 +59,13 @@ func buildDiscovery(a *ent.Attribute, deviceName string, t topics) (Component, m
 		valueTemplate = "{{ 'ON' if value_json.value else 'OFF' }}"
 	}
 
+	name := a.DisplayName
+	if name == "" {
+		name = entityName(a.AttributeName)
+	}
+
 	cfg := map[string]interface{}{
-		"name":                     entityName(a.AttributeName),
+		"name":                     name,
 		"unique_id":                uniqueID(a.UserID, a.AttributeName),
 		"state_topic":              stateTopic,
 		"value_template":           valueTemplate,
@@ -61,6 +81,9 @@ func buildDiscovery(a *ent.Attribute, deviceName string, t topics) (Component, m
 		},
 	}
 
+	if oid := objectID(userSlug, a); oid != "" {
+		cfg["object_id"] = oid
+	}
 	if a.Icon != "" {
 		cfg["icon"] = a.Icon
 	}

@@ -49,6 +49,15 @@ func (Attribute) Fields() []ent.Field {
 		field.String("device_class").Optional(),
 		field.String("state_class").Optional(),
 		field.String("icon").Optional(),
+		// DisplayName overrides the name shown in Home Assistant. Without it
+		// the name is derived from attribute_name ("sick_leave" -> "Sick
+		// leave"), which is fine for new entities and wrong for the ones
+		// that have always been called something else.
+		field.String("display_name").Optional(),
+		// EntitySlug overrides the entity id suffix when the name in Home
+		// Assistant never matched the attribute name: automation_disabled
+		// has always been switch.<person>_automations_disabled.
+		field.String("entity_slug").Optional(),
 		field.Float("value_min").Optional(),
 		field.Float("value_max").Optional(),
 		field.Float("value_step").Optional(),

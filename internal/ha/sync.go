@@ -42,6 +42,7 @@ func (s *Syncer) SyncOnce(ctx context.Context) (int, error) {
 			if _, err := s.db.User.Create().
 				SetExternalID(p.UserID).
 				SetDisplayName(p.Name).
+				SetSlug(p.Slug).
 				SetSyncedAt(now).
 				Save(ctx); err != nil {
 				return touched, fmt.Errorf("create user %s: %w", p.UserID, err)
@@ -52,6 +53,7 @@ func (s *Syncer) SyncOnce(ctx context.Context) (int, error) {
 		default:
 			if _, err := existing.Update().
 				SetDisplayName(p.Name).
+				SetSlug(p.Slug).
 				SetSyncedAt(now).
 				Save(ctx); err != nil {
 				return touched, fmt.Errorf("update user %s: %w", p.UserID, err)

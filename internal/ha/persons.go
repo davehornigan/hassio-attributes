@@ -20,6 +20,8 @@ import (
 type Person struct {
 	UserID string
 	Name   string
+	// Slug is the entity id suffix: "dave" for person.dave.
+	Slug string
 }
 
 type Client struct {
@@ -142,11 +144,12 @@ func personsFrom(states []state) (persons []Person, skipped []string) {
 		if attrs.UserID == "" {
 			continue
 		}
+		slug := strings.TrimPrefix(s.EntityID, "person.")
 		name := attrs.FriendlyName
 		if name == "" {
-			name = strings.TrimPrefix(s.EntityID, "person.")
+			name = slug
 		}
-		persons = append(persons, Person{UserID: attrs.UserID, Name: name})
+		persons = append(persons, Person{UserID: attrs.UserID, Name: name, Slug: slug})
 	}
 	return persons, skipped
 }
