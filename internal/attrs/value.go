@@ -47,6 +47,22 @@ func Check(vt attribute.ValueType, stored map[string]interface{}) error {
 		if _, ok := stored[keyValue].(string); !ok {
 			return fmt.Errorf("attribute is string, got %s", describe(stored[keyValue]))
 		}
+	case attribute.ValueTypeDate:
+		s, ok := stored[keyValue].(string)
+		if !ok || s == "" {
+			return fmt.Errorf("attribute is date, got %s", describe(stored[keyValue]))
+		}
+		if _, isDate := NormalizeDate(s); !isDate {
+			return fmt.Errorf("attribute is date, got %q", s)
+		}
+	case attribute.ValueTypeDatetime:
+		s, ok := stored[keyValue].(string)
+		if !ok || s == "" {
+			return fmt.Errorf("attribute is datetime, got %s", describe(stored[keyValue]))
+		}
+		if _, isMoment := NormalizeMoment(s); !isMoment {
+			return fmt.Errorf("attribute is datetime, got %q", s)
+		}
 	case attribute.ValueTypeTime:
 		s, ok := stored[keyValue].(string)
 		if !ok || s == "" {
@@ -80,7 +96,7 @@ func Store(vt attribute.ValueType, value interface{}) (map[string]interface{}, e
 	stored := map[string]interface{}{keyValue: value}
 	// Normalising here as well as in the hook keeps the error at the edge,
 	// where it can name the argument, rather than deep in a write.
-	if normalized, changed := NormalizeValue(stored); changed {
+	if normalized, changed := NormalizeByType(vt, stored); changed {
 		stored = normalized
 	}
 	if err := Check(vt, stored); err != nil {

@@ -61,3 +61,46 @@ func TestCheckRefusesTheWrongType(t *testing.T) {
 		})
 	}
 }
+
+// A date is wall-clock, like a time of day: a birthday is the same day
+// wherever the house stands. A moment is not: the end of a holiday is tied to
+// where the school is, so it is converted and kept in UTC.
+func TestDatesStayPutAndMomentsConvert(t *testing.T) {
+	t.Run("a moment is cut down to its date", func(t *testing.T) {
+		// 23:30 in Vladivostok is still the 20th there. Converting first
+		// would make it the 19th, moving a birthday by a day.
+		got, ok := NormalizeDate("2026-12-20T23:30:00+10:00")
+		if !ok || got != "2026-12-20" {
+			t.Errorf("got %q (%v), want 2026-12-20", got, ok)
+		}
+	})
+
+	t.Run("a bare date passes through", func(t *testing.T) {
+		if got, ok := NormalizeDate("2026-12-20"); !ok || got != "2026-12-20" {
+			t.Errorf("got %q (%v)", got, ok)
+		}
+	})
+
+	t.Run("an offset moves a moment", func(t *testing.T) {
+		got, ok := NormalizeMoment("2026-12-20T23:30:00+03:00")
+		if !ok || got != "2026-12-20T20:30:00Z" {
+			t.Errorf("got %q (%v), want 2026-12-20T20:30:00Z", got, ok)
+		}
+	})
+
+	t.Run("no zone means UTC", func(t *testing.T) {
+		got, ok := NormalizeMoment("2026-12-20T23:30:00")
+		if !ok || got != "2026-12-20T23:30:00Z" {
+			t.Errorf("got %q (%v), want 2026-12-20T23:30:00Z", got, ok)
+		}
+	})
+
+	t.Run("neither accepts nonsense", func(t *testing.T) {
+		if _, ok := NormalizeDate("завтра"); ok {
+			t.Error("date accepted nonsense")
+		}
+		if _, ok := NormalizeMoment("21:00:00"); ok {
+			t.Error("moment accepted a bare clock")
+		}
+	})
+}

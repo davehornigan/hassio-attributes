@@ -21,13 +21,22 @@ func NormalizeHook() ent.Hook {
 				return next.Mutate(ctx, m)
 			}
 			if value, exists := am.JSONValue(); exists {
-				if normalized, changed := NormalizeValue(value); changed {
+				vt, known := declaredType(ctx, am)
+				normalized, changed := value, false
+				if known {
+					normalized, changed = NormalizeByType(vt, value)
+				} else {
+					// No type to go by: guess a clock, as every write did
+					// before types were spelled out.
+					normalized, changed = NormalizeValue(value)
+				}
+				if changed {
 					am.SetJSONValue(normalized)
 					value = normalized
 				}
 				// Refuse a value that does not match the declared type,
 				// whichever path the write came from.
-				if vt, ok := declaredType(ctx, am); ok {
+				if known {
 					if err := Check(vt, value); err != nil {
 						return nil, err
 					}

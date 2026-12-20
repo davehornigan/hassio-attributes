@@ -17,13 +17,16 @@ const (
 	ComponentNumber       Component = "number"
 	ComponentText         Component = "text"
 	ComponentTime         Component = "time"
+	ComponentDate         Component = "date"
+	ComponentDateTime     Component = "datetime"
 )
 
 // allComponents is every topic this service may ever own for one attribute.
 // Used to retract the stale ones, see Publisher.retractOthers.
 var allComponents = []Component{
 	ComponentSensor, ComponentBinarySensor, ComponentSwitch,
-	ComponentNumber, ComponentText, ComponentTime,
+	ComponentNumber, ComponentText, ComponentTime, ComponentDate,
+	ComponentDateTime,
 }
 
 // slug reduces a string to what Home Assistant accepts in a discovery topic

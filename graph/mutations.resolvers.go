@@ -172,6 +172,32 @@ func (r *mutationResolver) SetTimeAttribute(ctx context.Context, input SetTimeAt
 	})
 }
 
+// SetDateAttribute is the resolver for the setDateAttribute field.
+func (r *mutationResolver) SetDateAttribute(ctx context.Context, input SetDateAttributeInput) (*ent.Attribute, error) {
+	normalized, ok := attrs.NormalizeDate(input.Date)
+	if !ok {
+		return nil, fmt.Errorf("not a date: %q", input.Date)
+	}
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
+		next := copyValue(current)
+		next["value"] = normalized
+		return next, nil
+	})
+}
+
+// SetDatetimeAttribute is the resolver for the setDatetimeAttribute field.
+func (r *mutationResolver) SetDatetimeAttribute(ctx context.Context, input SetDatetimeAttributeInput) (*ent.Attribute, error) {
+	normalized, ok := attrs.NormalizeMoment(input.Datetime)
+	if !ok {
+		return nil, fmt.Errorf("not a datetime: %q", input.Datetime)
+	}
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
+		next := copyValue(current)
+		next["value"] = normalized
+		return next, nil
+	})
+}
+
 // DeleteAttribute is the resolver for the deleteAttribute field.
 func (r *mutationResolver) DeleteAttribute(ctx context.Context, id string) (*ent.Attribute, error) {
 	uid, err := helpers.UUIDFromString(id)

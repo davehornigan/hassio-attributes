@@ -50,6 +50,18 @@ type Mutation {
     zone; an offset sent here is dropped, not applied.
     """
     setTimeAttribute(input: SetTimeAttributeInput!): Attribute!
+    """
+    Writes a date attribute. A date is wall-clock too: a birthday is the same
+    day wherever the house stands, so a moment sent here is cut down to its
+    date rather than converted.
+    """
+    setDateAttribute(input: SetDateAttributeInput!): Attribute!
+    """
+    Writes a datetime attribute. Unlike a time or a date this one is a point
+    on the world's timeline, so it is converted to UTC; a value with no zone
+    is read as UTC.
+    """
+    setDatetimeAttribute(input: SetDatetimeAttributeInput!): Attribute!
     """Removes an attribute and retracts its Home Assistant entity."""
     deleteAttribute(id: ID!): Attribute!
     """Pulls the people from Home Assistant into the users table right now."""
@@ -112,4 +124,22 @@ input ToggleBoolAttributeInput {
     """Home Assistant user id the attribute belongs to."""
     userID: String!
     attributeName: String!
+}
+
+"""Which attribute to write, and what date to put in it."""
+input SetDateAttributeInput {
+    """Home Assistant user id the attribute belongs to."""
+    userID: String!
+    attributeName: String!
+    """YYYY-MM-DD. A full moment is accepted and cut down to its date."""
+    date: String!
+}
+
+"""Which attribute to write, and what moment to put in it."""
+input SetDatetimeAttributeInput {
+    """Home Assistant user id the attribute belongs to."""
+    userID: String!
+    attributeName: String!
+    """RFC3339. Without a zone it is read as UTC; with one it is converted."""
+    datetime: String!
 }

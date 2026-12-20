@@ -111,12 +111,17 @@ func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Co
 	}
 	if a.DeviceClass != "" {
 		cfg["device_class"] = a.DeviceClass
-	} else if c == ComponentSensor && k == kindTime {
-		// A read-only time publishes a full datetime; timestamp is the device
-		// class that renders it as a time of day instead of raw text. Set
-		// here rather than per row so a migrated attribute does not depend on
-		// somebody remembering to fill the column.
-		cfg["device_class"] = "timestamp"
+	} else if c == ComponentSensor {
+		// Set here rather than per row so a migrated attribute does not
+		// depend on somebody remembering to fill the column.
+		switch k {
+		case kindTime, kindMoment:
+			// Both publish a full moment; timestamp is the device class that
+			// renders one as local time instead of raw text.
+			cfg["device_class"] = "timestamp"
+		case kindDate:
+			cfg["device_class"] = "date"
+		}
 	}
 	// state_class is what puts a numeric entity into long-term statistics, so
 	// it only makes sense on a sensor.

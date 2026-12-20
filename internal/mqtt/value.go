@@ -20,6 +20,8 @@ const (
 	kindNumber kind = "number"
 	kindBool   kind = "bool"
 	kindTime   kind = "time"
+	kindDate   kind = "date"
+	kindMoment kind = "datetime"
 	kindJSON   kind = "json"
 )
 
@@ -47,6 +49,10 @@ func resolveKind(a *ent.Attribute) kind {
 		return kindBool
 	case attribute.ValueTypeTime:
 		return kindTime
+	case attribute.ValueTypeDate:
+		return kindDate
+	case attribute.ValueTypeDatetime:
+		return kindMoment
 	case attribute.ValueTypeJSON:
 		return kindJSON
 	}
@@ -97,6 +103,10 @@ func component(k kind, writable bool) Component {
 		return ComponentText
 	case kindTime:
 		return ComponentTime
+	case kindDate:
+		return ComponentDate
+	case kindMoment:
+		return ComponentDateTime
 	default:
 		return ComponentSensor
 	}
@@ -117,6 +127,8 @@ func envelope(a *ent.Attribute) ([]byte, error) {
 		out[k] = v
 	}
 	switch resolveKind(a) {
+	case kindDate, kindMoment:
+		out[keyValue] = a.JSONValue[keyValue]
 	case kindTime:
 		// Stored like every other type; the legacy key is read for rows
 		// written before that was true.
@@ -182,6 +194,22 @@ func applyCommand(a *ent.Attribute, payload []byte) (map[string]interface{}, err
 		// travel beside it.
 		delete(next, keyTime)
 		delete(next, keyOnlyFridays)
+	case kindDate:
+		if _, err := time.Parse("2006-01-02", raw); err != nil {
+			return nil, fmt.Errorf("not a YYYY-MM-DD payload: %q", raw)
+		}
+		next[keyValue] = raw
+	case kindMoment:
+		// Home Assistant sends a datetime without a zone, in the house's own
+		// time. Read it as UTC only when it carries no offset is wrong here:
+		// attrs.NormalizeMoment does that, and the hook applies it, so the
+		// payload is checked for shape and stored as it came.
+		if _, err := time.Parse(time.RFC3339, raw); err != nil {
+			if _, err := time.Parse("2006-01-02 15:04:05", raw); err != nil {
+				return nil, fmt.Errorf("not a datetime payload: %q", raw)
+			}
+		}
+		next[keyValue] = raw
 	case kindString:
 		next[keyValue] = raw
 	default:

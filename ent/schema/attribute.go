@@ -36,7 +36,7 @@ func (Attribute) Fields() []ent.Field {
 		// pointing at the old one. A type is chosen when the attribute is
 		// created and lives as long as it does.
 		field.Enum("value_type").
-			Values("auto", "string", "number", "bool", "time", "json").
+			Values("auto", "string", "number", "bool", "time", "date", "datetime", "json").
 			Default("auto").
 			Immutable().
 			Annotations(entgql.OrderField("VALUE_TYPE")),

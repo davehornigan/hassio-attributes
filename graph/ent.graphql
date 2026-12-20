@@ -85,6 +85,8 @@ enum AttributeValueType @goModel(model: "github.com/davehornigan/hassio-attribut
   number
   bool
   time
+  date
+  datetime
   json
 }
 """
