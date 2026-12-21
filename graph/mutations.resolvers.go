@@ -27,6 +27,89 @@ func (r *mutationResolver) CreateAttribute(ctx context.Context, input ent.Create
 	return r.Client.Attribute.Create().SetInput(input).SetJSONValue(stored).Save(ctx)
 }
 
+// CreateAttributeForUsers is the resolver for the createAttributeForUsers field.
+func (r *mutationResolver) CreateAttributeForUsers(ctx context.Context, input CreateAttributeForUsersInput, value any) ([]*ent.Attribute, error) {
+	vt := attribute.ValueTypeAuto
+	if input.ValueType != nil {
+		vt = *input.ValueType
+	}
+	// Checked once, before the transaction opens: the value is the same for
+	// everybody, so a wrong one is wrong for everybody.
+	stored, err := attrs.Store(vt, value)
+	if err != nil {
+		return nil, err
+	}
+
+	return r.createForUsers(ctx, input.UserIDs, func(c *ent.AttributeClient, userID string) *ent.AttributeCreate {
+		return c.Create().SetInput(ent.CreateAttributeInput{
+			UserID:        userID,
+			AttributeName: input.AttributeName,
+			ValueType:     input.ValueType,
+			Exposed:       input.Exposed,
+			Writable:      input.Writable,
+			Unit:          input.Unit,
+			DeviceClass:   input.DeviceClass,
+			StateClass:    input.StateClass,
+			Icon:          input.Icon,
+			DisplayName:   input.DisplayName,
+			EntitySlug:    input.EntitySlug,
+			ValueMin:      input.ValueMin,
+			ValueMax:      input.ValueMax,
+			ValueStep:     input.ValueStep,
+		}).SetJSONValue(stored)
+	})
+}
+
+// CopyAttributeToUsers is the resolver for the copyAttributeToUsers field.
+func (r *mutationResolver) CopyAttributeToUsers(ctx context.Context, id string, userIDs []string) ([]*ent.Attribute, error) {
+	uid, err := helpers.UUIDFromString(id)
+	if err != nil {
+		return nil, err
+	}
+	source, err := r.Client.Attribute.Get(ctx, *uid)
+	if err != nil {
+		return nil, err
+	}
+
+	return r.createForUsers(ctx, userIDs, func(c *ent.AttributeClient, userID string) *ent.AttributeCreate {
+		// Everything that describes the attribute travels; everything that
+		// identifies the row does not. The entity slug is part of the
+		// attribute's name in Home Assistant, not of the person's, so it
+		// travels too: the person's own part of the entity id is added
+		// around it.
+		create := c.Create().
+			SetUserID(userID).
+			SetAttributeName(source.AttributeName).
+			SetValueType(source.ValueType).
+			SetJSONValue(source.JSONValue).
+			SetUnit(source.Unit).
+			SetDeviceClass(source.DeviceClass).
+			SetStateClass(source.StateClass).
+			SetIcon(source.Icon).
+			SetDisplayName(source.DisplayName).
+			SetEntitySlug(source.EntitySlug)
+		// The flags and bounds keep their "nobody said" when the source
+		// never said: copying null as false would freeze the copy on
+		// today's default while the original still follows the current one.
+		if source.Exposed != nil {
+			create = create.SetExposed(*source.Exposed)
+		}
+		if source.Writable != nil {
+			create = create.SetWritable(*source.Writable)
+		}
+		if source.ValueMin != nil {
+			create = create.SetValueMin(*source.ValueMin)
+		}
+		if source.ValueMax != nil {
+			create = create.SetValueMax(*source.ValueMax)
+		}
+		if source.ValueStep != nil {
+			create = create.SetValueStep(*source.ValueStep)
+		}
+		return create
+	})
+}
+
 // UpdateAttribute is the resolver for the updateAttribute field.
 func (r *mutationResolver) UpdateAttribute(ctx context.Context, id string, input ent.UpdateAttributeInput) (*ent.Attribute, error) {
 	uid, err := helpers.UUIDFromString(id)

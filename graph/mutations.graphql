@@ -7,6 +7,19 @@ type Mutation {
     """
     createAttribute(input: CreateAttributeInput!, value: Any!): Attribute!
     """
+    Creates the same attribute for several people at once, in one
+    transaction. Either everybody gets it or nobody does: a set that stopped
+    halfway would have to be finished or undone by hand, and the people left
+    out are the ones an automation then skips without saying so.
+    """
+    createAttributeForUsers(input: CreateAttributeForUsersInput!, value: Any!): [Attribute!]!
+    """
+    Copies an attribute to other people: its settings and the value it holds
+    right now, under the same name. In one transaction, for the same reason
+    as createAttributeForUsers.
+    """
+    copyAttributeToUsers(id: ID!, userIDs: [String!]!): [Attribute!]!
+    """
     Changes an attribute's settings: icon, exposure, bounds, display name.
     Not its value, which the typed mutators own.
     """
@@ -77,6 +90,31 @@ type SyncUsersResult {
     republished: Boolean!
 }
 
+
+"""
+CreateAttributeInput with the one person swapped for a list of them.
+Spelled out rather than derived: the generated input carries a required
+userID, and there is no way to say "that input, without this field".
+A field added to the attribute schema has to be added here too, or it
+cannot be set when creating for several people at once.
+"""
+input CreateAttributeForUsersInput {
+    """Home Assistant user ids. At least one; repeats count once."""
+    userIDs: [String!]!
+    attributeName: String!
+    valueType: AttributeValueType
+    exposed: Boolean
+    writable: Boolean
+    unit: String
+    deviceClass: String
+    stateClass: String
+    icon: String
+    displayName: String
+    entitySlug: String
+    valueMin: Float
+    valueMax: Float
+    valueStep: Float
+}
 
 """Which attribute to adjust, and by how much."""
 input AdjustNumberAttributeInput {
