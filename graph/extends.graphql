@@ -9,11 +9,19 @@ type such as a time of day.
 """
 scalar Any
 
-extend type Attribute {
+extend type AttributeValue {
     """
-    The value itself, shaped by valueType: a boolean, a number, a string, or
-    an object for a time. Prefer it to jsonValue, which wraps everything in
-    {"value": ...} and is on its way out.
+    The value itself, shaped by the attribute's valueType: a boolean, a
+    number, a string, or an object for a composite type. Prefer it to
+    jsonValue, which wraps everything in {"value": ...}.
     """
     value: Any
+    """
+    Whether this copy is published to Home Assistant, after the person's own
+    exposed and the attribute's have both been consulted. The two fields say
+    what was decided; this one says what happens.
+    """
+    effectiveExposed: Boolean!
+    """Whether Home Assistant may write to it, decided the same way."""
+    effectiveWritable: Boolean!
 }

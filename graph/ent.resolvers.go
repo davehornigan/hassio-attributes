@@ -10,6 +10,7 @@ import (
 	"entgo.io/contrib/entgql"
 	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/ent/attribute"
+	"github.com/davehornigan/hassio-attributes/ent/attributevalue"
 	"github.com/davehornigan/hassio-attributes/ent/user"
 	"github.com/davehornigan/hassio-attributes/internal/helpers"
 	"github.com/google/uuid"
@@ -18,6 +19,16 @@ import (
 // ID is the resolver for the id field.
 func (r *attributeResolver) ID(ctx context.Context, obj *ent.Attribute) (string, error) {
 	return helpers.GraphQLStringIDFromUUID(obj.ID, "Attribute"), nil
+}
+
+// ID is the resolver for the id field.
+func (r *attributeValueResolver) ID(ctx context.Context, obj *ent.AttributeValue) (string, error) {
+	return helpers.GraphQLStringIDFromUUID(obj.ID, "AttributeValue"), nil
+}
+
+// AttributeID is the resolver for the attributeID field.
+func (r *attributeValueResolver) AttributeID(ctx context.Context, obj *ent.AttributeValue) (string, error) {
+	return helpers.GraphQLStringIDFromUUID(obj.AttributeID, "Attribute"), nil
 }
 
 // Node is the resolver for the node field.
@@ -47,6 +58,11 @@ func (r *queryResolver) Attributes(ctx context.Context, after *entgql.Cursor[uui
 	return r.Client.Attribute.Query().Paginate(ctx, after, first, before, last, ent.WithAttributeOrder(orderBy), ent.WithAttributeFilter(where.Filter))
 }
 
+// AttributeValues is the resolver for the attributeValues field.
+func (r *queryResolver) AttributeValues(ctx context.Context, after *entgql.Cursor[uuid.UUID], first *int, before *entgql.Cursor[uuid.UUID], last *int, orderBy *ent.AttributeValueOrder, where *ent.AttributeValueWhereInput) (*ent.AttributeValueConnection, error) {
+	return r.Client.AttributeValue.Query().Paginate(ctx, after, first, before, last, ent.WithAttributeValueOrder(orderBy), ent.WithAttributeValueFilter(where.Filter))
+}
+
 // Users is the resolver for the users field.
 func (r *queryResolver) Users(ctx context.Context, after *entgql.Cursor[uuid.UUID], first *int, before *entgql.Cursor[uuid.UUID], last *int, orderBy *ent.UserOrder, where *ent.UserWhereInput) (*ent.UserConnection, error) {
 	return r.Client.User.Query().Paginate(ctx, after, first, before, last, ent.WithUserOrder(orderBy), ent.WithUserFilter(where.Filter))
@@ -55,6 +71,154 @@ func (r *queryResolver) Users(ctx context.Context, after *entgql.Cursor[uuid.UUI
 // ID is the resolver for the id field.
 func (r *userResolver) ID(ctx context.Context, obj *ent.User) (string, error) {
 	return helpers.GraphQLStringIDFromUUID(obj.ID, "User"), nil
+}
+
+// ID is the resolver for the id field.
+func (r *attributeValueWhereInputResolver) ID(ctx context.Context, obj *ent.AttributeValueWhereInput, data *string) error {
+	uid, err := helpers.UUIDFromString(*data)
+	if err != nil {
+		return err
+	}
+	obj.Predicates = append(obj.Predicates, attributevalue.ID(*uid))
+
+	return nil
+}
+
+// IDNeq is the resolver for the idNEQ field.
+func (r *attributeValueWhereInputResolver) IDNeq(ctx context.Context, obj *ent.AttributeValueWhereInput, data *string) error {
+	uid, err := helpers.UUIDFromString(*data)
+	if err != nil {
+		return err
+	}
+	obj.Predicates = append(obj.Predicates, attributevalue.IDNEQ(*uid))
+
+	return nil
+}
+
+// IDIn is the resolver for the idIn field.
+func (r *attributeValueWhereInputResolver) IDIn(ctx context.Context, obj *ent.AttributeValueWhereInput, data []string) error {
+	uids := make([]uuid.UUID, len(data))
+	for i, s := range data {
+		id, err := helpers.UUIDFromString(s)
+		if err != nil {
+			return err
+		}
+		uids[i] = *id
+	}
+	obj.Predicates = append(obj.Predicates, attributevalue.IDIn(uids...))
+
+	return nil
+}
+
+// IDNotIn is the resolver for the idNotIn field.
+func (r *attributeValueWhereInputResolver) IDNotIn(ctx context.Context, obj *ent.AttributeValueWhereInput, data []string) error {
+	uids := make([]uuid.UUID, len(data))
+	for i, s := range data {
+		id, err := helpers.UUIDFromString(s)
+		if err != nil {
+			return err
+		}
+		uids[i] = *id
+	}
+	obj.Predicates = append(obj.Predicates, attributevalue.IDNotIn(uids...))
+
+	return nil
+}
+
+// IDGt is the resolver for the idGT field.
+func (r *attributeValueWhereInputResolver) IDGt(ctx context.Context, obj *ent.AttributeValueWhereInput, data *string) error {
+	uid, err := helpers.UUIDFromString(*data)
+	if err != nil {
+		return err
+	}
+	obj.Predicates = append(obj.Predicates, attributevalue.IDGT(*uid))
+
+	return nil
+}
+
+// IDGte is the resolver for the idGTE field.
+func (r *attributeValueWhereInputResolver) IDGte(ctx context.Context, obj *ent.AttributeValueWhereInput, data *string) error {
+	uid, err := helpers.UUIDFromString(*data)
+	if err != nil {
+		return err
+	}
+	obj.Predicates = append(obj.Predicates, attributevalue.IDGTE(*uid))
+
+	return nil
+}
+
+// IDLt is the resolver for the idLT field.
+func (r *attributeValueWhereInputResolver) IDLt(ctx context.Context, obj *ent.AttributeValueWhereInput, data *string) error {
+	uid, err := helpers.UUIDFromString(*data)
+	if err != nil {
+		return err
+	}
+	obj.Predicates = append(obj.Predicates, attributevalue.IDLT(*uid))
+
+	return nil
+}
+
+// IDLte is the resolver for the idLTE field.
+func (r *attributeValueWhereInputResolver) IDLte(ctx context.Context, obj *ent.AttributeValueWhereInput, data *string) error {
+	uid, err := helpers.UUIDFromString(*data)
+	if err != nil {
+		return err
+	}
+	obj.Predicates = append(obj.Predicates, attributevalue.IDLTE(*uid))
+
+	return nil
+}
+
+// AttributeID is the resolver for the attributeID field.
+func (r *attributeValueWhereInputResolver) AttributeID(ctx context.Context, obj *ent.AttributeValueWhereInput, data *string) error {
+	uid, err := helpers.UUIDFromString(*data)
+	if err != nil {
+		return err
+	}
+	obj.Predicates = append(obj.Predicates, attributevalue.AttributeID(*uid))
+
+	return nil
+}
+
+// AttributeIdneq is the resolver for the attributeIDNEQ field.
+func (r *attributeValueWhereInputResolver) AttributeIdneq(ctx context.Context, obj *ent.AttributeValueWhereInput, data *string) error {
+	uid, err := helpers.UUIDFromString(*data)
+	if err != nil {
+		return err
+	}
+	obj.Predicates = append(obj.Predicates, attributevalue.AttributeIDNEQ(*uid))
+
+	return nil
+}
+
+// AttributeIDIn is the resolver for the attributeIDIn field.
+func (r *attributeValueWhereInputResolver) AttributeIDIn(ctx context.Context, obj *ent.AttributeValueWhereInput, data []string) error {
+	uids := make([]uuid.UUID, len(data))
+	for i, s := range data {
+		id, err := helpers.UUIDFromString(s)
+		if err != nil {
+			return err
+		}
+		uids[i] = *id
+	}
+	obj.Predicates = append(obj.Predicates, attributevalue.AttributeIDIn(uids...))
+
+	return nil
+}
+
+// AttributeIDNotIn is the resolver for the attributeIDNotIn field.
+func (r *attributeValueWhereInputResolver) AttributeIDNotIn(ctx context.Context, obj *ent.AttributeValueWhereInput, data []string) error {
+	uids := make([]uuid.UUID, len(data))
+	for i, s := range data {
+		id, err := helpers.UUIDFromString(s)
+		if err != nil {
+			return err
+		}
+		uids[i] = *id
+	}
+	obj.Predicates = append(obj.Predicates, attributevalue.AttributeIDNotIn(uids...))
+
+	return nil
 }
 
 // ID is the resolver for the id field.
@@ -252,26 +416,32 @@ func (r *userWhereInputResolver) IDLte(ctx context.Context, obj *ent.UserWhereIn
 // Attribute returns AttributeResolver implementation.
 func (r *Resolver) Attribute() AttributeResolver { return &attributeResolver{r} }
 
+// AttributeValue returns AttributeValueResolver implementation.
+func (r *Resolver) AttributeValue() AttributeValueResolver { return &attributeValueResolver{r} }
+
 // Query returns QueryResolver implementation.
 func (r *Resolver) Query() QueryResolver { return &queryResolver{r} }
 
 // User returns UserResolver implementation.
 func (r *Resolver) User() UserResolver { return &userResolver{r} }
 
+// AttributeValueWhereInput returns AttributeValueWhereInputResolver implementation.
+func (r *Resolver) AttributeValueWhereInput() AttributeValueWhereInputResolver {
+	return &attributeValueWhereInputResolver{r}
+}
+
 // AttributeWhereInput returns AttributeWhereInputResolver implementation.
 func (r *Resolver) AttributeWhereInput() AttributeWhereInputResolver {
 	return &attributeWhereInputResolver{r}
 }
 
-// CreateUserInput returns CreateUserInputResolver implementation.
-func (r *Resolver) CreateUserInput() CreateUserInputResolver { return &createUserInputResolver{r} }
-
 // UserWhereInput returns UserWhereInputResolver implementation.
 func (r *Resolver) UserWhereInput() UserWhereInputResolver { return &userWhereInputResolver{r} }
 
 type attributeResolver struct{ *Resolver }
+type attributeValueResolver struct{ *Resolver }
 type queryResolver struct{ *Resolver }
 type userResolver struct{ *Resolver }
+type attributeValueWhereInputResolver struct{ *Resolver }
 type attributeWhereInputResolver struct{ *Resolver }
-type createUserInputResolver struct{ *Resolver }
 type userWhereInputResolver struct{ *Resolver }

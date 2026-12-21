@@ -108,25 +108,47 @@ func TestDatesStayPutAndMomentsConvert(t *testing.T) {
 	})
 }
 
-// Null is not false. A row that never mentioned a flag follows the default of
-// the day, which is what lets a change of mind reach rows nobody has touched.
+// Null is not false, at either level. A person who never said anything
+// follows the attribute; an attribute that never said anything follows the
+// default of the day, which is what lets a change of mind reach rows nobody
+// has touched.
 func TestUnsetFlagsFollowTheDefaults(t *testing.T) {
 	yes, no := true, false
 
 	for name, tc := range map[string]struct {
+		v             *ent.AttributeValue
 		a             *ent.Attribute
 		exposed, writ bool
 	}{
-		"nobody said":   {&ent.Attribute{}, true, false},
-		"said no":       {&ent.Attribute{Exposed: &no, Writable: &no}, false, false},
-		"said yes":      {&ent.Attribute{Exposed: &yes, Writable: &yes}, true, true},
-		"said one only": {&ent.Attribute{Writable: &yes}, true, true},
+		"nobody said anywhere": {
+			&ent.AttributeValue{}, &ent.Attribute{}, true, false,
+		},
+		"the attribute said no": {
+			&ent.AttributeValue{}, &ent.Attribute{Exposed: &no, Writable: &no}, false, false,
+		},
+		"the attribute said yes": {
+			&ent.AttributeValue{}, &ent.Attribute{Exposed: &yes, Writable: &yes}, true, true,
+		},
+		"the attribute said one only": {
+			&ent.AttributeValue{}, &ent.Attribute{Writable: &yes}, true, true,
+		},
+		// The case the split had to keep: one person hidden among several
+		// published, without touching anybody else.
+		"this person differs": {
+			&ent.AttributeValue{Exposed: &no}, &ent.Attribute{Exposed: &yes}, false, false,
+		},
+		"this person opts in where the attribute did not": {
+			&ent.AttributeValue{Writable: &yes}, &ent.Attribute{}, true, true,
+		},
+		"a person saying no beats an attribute saying yes": {
+			&ent.AttributeValue{Writable: &no}, &ent.Attribute{Writable: &yes}, true, false,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := Exposed(tc.a); got != tc.exposed {
+			if got := Exposed(tc.v, tc.a); got != tc.exposed {
 				t.Errorf("exposed: got %v, want %v", got, tc.exposed)
 			}
-			if got := Writable(tc.a); got != tc.writ {
+			if got := Writable(tc.v, tc.a); got != tc.writ {
 				t.Errorf("writable: got %v, want %v", got, tc.writ)
 			}
 		})

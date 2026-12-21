@@ -12,8 +12,30 @@ import (
 )
 
 // Value is the resolver for the value field.
-func (r *attributeResolver) Value(ctx context.Context, obj *ent.Attribute) (any, error) {
-	return attrs.Value(obj.ValueType, obj.JSONValue), nil
+func (r *attributeValueResolver) Value(ctx context.Context, obj *ent.AttributeValue) (any, error) {
+	a, err := r.attributeOf(ctx, obj)
+	if err != nil {
+		return nil, err
+	}
+	return attrs.Value(a.ValueType, obj.JSONValue), nil
+}
+
+// EffectiveExposed is the resolver for the effectiveExposed field.
+func (r *attributeValueResolver) EffectiveExposed(ctx context.Context, obj *ent.AttributeValue) (bool, error) {
+	a, err := r.attributeOf(ctx, obj)
+	if err != nil {
+		return false, err
+	}
+	return attrs.Exposed(obj, a), nil
+}
+
+// EffectiveWritable is the resolver for the effectiveWritable field.
+func (r *attributeValueResolver) EffectiveWritable(ctx context.Context, obj *ent.AttributeValue) (bool, error) {
+	a, err := r.attributeOf(ctx, obj)
+	if err != nil {
+		return false, err
+	}
+	return attrs.Writable(obj, a), nil
 }
 
 // Ping is the resolver for the ping field.

@@ -6,6 +6,7 @@ import (
 	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/ent/attribute"
 	"github.com/davehornigan/hassio-attributes/ent/hook"
+	"github.com/google/uuid"
 )
 
 // NormalizeHook stores every clock as plain HH:MM:SS, whichever way the write
@@ -16,12 +17,12 @@ import (
 func NormalizeHook() ent.Hook {
 	return hook.On(func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
-			am, ok := m.(*ent.AttributeMutation)
+			vm, ok := m.(*ent.AttributeValueMutation)
 			if !ok {
 				return next.Mutate(ctx, m)
 			}
-			if value, exists := am.JSONValue(); exists {
-				vt, known := declaredType(ctx, am)
+			if value, exists := vm.JSONValue(); exists {
+				vt, known := declaredType(ctx, vm)
 				normalized, changed := value, false
 				if known {
 					normalized, changed = NormalizeByType(vt, value)
@@ -31,7 +32,7 @@ func NormalizeHook() ent.Hook {
 					normalized, changed = NormalizeValue(value)
 				}
 				if changed {
-					am.SetJSONValue(normalized)
+					vm.SetJSONValue(normalized)
 					value = normalized
 				}
 				// Refuse a value that does not match the declared type,
@@ -47,20 +48,30 @@ func NormalizeHook() ent.Hook {
 	}, ent.OpCreate|ent.OpUpdate|ent.OpUpdateOne)
 }
 
-// declaredType is the type the write will leave the row with: the one being
-// set, or the one already stored. Reports false when neither is known, which
-// is the case for a create that leaves value_type at its default.
-func declaredType(ctx context.Context, am *ent.AttributeMutation) (attribute.ValueType, bool) {
-	if vt, exists := am.ValueType(); exists {
-		return vt, vt != attribute.ValueTypeAuto
-	}
-	id, ok := am.ID()
+// declaredType is the type of the attribute this value belongs to. The type
+// lives on the attribute now, so it has to be read through the edge: on a
+// create from the id being set, on an update from the row being changed.
+// Reports false when the attribute says "auto", which is what every row
+// written before types were spelled out carries.
+func declaredType(ctx context.Context, vm *ent.AttributeValueMutation) (attribute.ValueType, bool) {
+	attrID, ok := vm.AttributeID()
 	if !ok {
+		id, exists := vm.ID()
+		if !exists {
+			return "", false
+		}
+		current, err := vm.Client().AttributeValue.Get(ctx, id)
+		if err != nil {
+			return "", false
+		}
+		attrID = current.AttributeID
+	}
+	if attrID == uuid.Nil {
 		return "", false
 	}
-	current, err := am.Client().Attribute.Get(ctx, id)
+	a, err := vm.Client().Attribute.Get(ctx, attrID)
 	if err != nil {
 		return "", false
 	}
-	return current.ValueType, current.ValueType != attribute.ValueTypeAuto
+	return a.ValueType, a.ValueType != attribute.ValueTypeAuto
 }

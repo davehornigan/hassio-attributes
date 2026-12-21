@@ -11,6 +11,30 @@ import (
 	"github.com/davehornigan/hassio-attributes/ent/attribute"
 )
 
+// held is one person's copy of an attribute: the row carrying the value, and
+// the attribute saying what that value is. Publishing needs both — the topics
+// come from the person and the name, the rendering from the type — and they
+// now live in two tables, so they travel together.
+type held struct {
+	v *ent.AttributeValue
+	a *ent.Attribute
+}
+
+// hold pairs a value with the attribute loaded alongside it. It is an error
+// rather than a nil check because a value without its attribute cannot be
+// published at all, and a silent skip would look like a missing entity.
+func hold(v *ent.AttributeValue) (held, error) {
+	a, err := v.Edges.AttributeOrErr()
+	if err != nil {
+		return held{}, fmt.Errorf("value %s has no attribute loaded: %w", v.ID, err)
+	}
+	return held{v: v, a: a}, nil
+}
+
+func (h held) userID() string                 { return h.v.UserID }
+func (h held) name() string                   { return h.a.Name }
+func (h held) stored() map[string]interface{} { return h.v.JSONValue }
+
 // kind is the resolved type of an attribute's value, after "auto" has been
 // worked out from the stored JSON.
 type kind string
@@ -39,8 +63,8 @@ const (
 // resolveKind honours an explicit value_type and falls back to inspecting the
 // stored JSON when it is "auto", which is what every row written before the
 // field existed carries.
-func resolveKind(a *ent.Attribute) kind {
-	switch a.ValueType {
+func resolveKind(h held) kind {
+	switch h.a.ValueType {
 	case attribute.ValueTypeString:
 		return kindString
 	case attribute.ValueTypeNumber:
@@ -56,7 +80,7 @@ func resolveKind(a *ent.Attribute) kind {
 	case attribute.ValueTypeJSON:
 		return kindJSON
 	}
-	return detectKind(a.JSONValue)
+	return detectKind(h.v.JSONValue)
 }
 
 func detectKind(v map[string]interface{}) kind {
@@ -121,48 +145,53 @@ func writableSupported(k kind) bool { return k != kindJSON }
 //
 // Home Assistant caps a state at 255 characters, which is why a JSON attribute
 // publishes a short placeholder and leaves the payload to the attributes.
-func envelope(a *ent.Attribute) ([]byte, error) {
-	out := make(map[string]interface{}, len(a.JSONValue)+2)
-	for k, v := range a.JSONValue {
+func envelope(h held) ([]byte, error) {
+	stored := h.stored()
+	out := make(map[string]interface{}, len(stored)+2)
+	for k, v := range stored {
 		out[k] = v
 	}
-	switch resolveKind(a) {
+	switch resolveKind(h) {
 	case kindDate, kindMoment:
-		out[keyValue] = a.JSONValue[keyValue]
+		out[keyValue] = stored[keyValue]
 	case kindTime:
 		// Stored like every other type; the legacy key is read for rows
 		// written before that was true.
-		if _, ok := a.JSONValue[keyValue]; !ok {
-			out[keyValue] = a.JSONValue[keyTime]
+		if _, ok := stored[keyValue]; !ok {
+			out[keyValue] = stored[keyTime]
 		}
 	case kindJSON:
 		out[keyValue] = "object"
 	default:
-		out[keyValue] = a.JSONValue[keyValue]
+		out[keyValue] = stored[keyValue]
 	}
 	// The row's own id travels with the state. Home Assistant exposes the
 	// envelope as the entity's attributes, so a script can mutate the
 	// attribute straight away instead of decoding a global id out of the
 	// REST sensor. Written after the value keys: an attribute that happens
 	// to carry "id" of its own loses it here, not in the database.
-	out["id"] = a.ID.String()
-	out["attribute_name"] = a.AttributeName
-	out["user_id"] = a.UserID
-	out["updated_at"] = a.UpdatedAt.UTC().Format(time.RFC3339)
+	// Still the id of the row that holds the value, which is what a script
+	// changing it needs; the attribute's own id travels beside it now that
+	// the description lives in its own row.
+	out["id"] = h.v.ID.String()
+	out["attribute_id"] = h.a.ID.String()
+	out["attribute_name"] = h.a.Name
+	out["user_id"] = h.v.UserID
+	out["updated_at"] = h.v.UpdatedAt.UTC().Format(time.RFC3339)
 	return json.Marshal(out)
 }
 
 // applyCommand folds an incoming payload from Home Assistant back into the
 // stored JSON. Other keys are preserved: a time entity must not drop
 // only_fridays just because the time was changed.
-func applyCommand(a *ent.Attribute, payload []byte) (map[string]interface{}, error) {
-	next := make(map[string]interface{}, len(a.JSONValue)+1)
-	for k, v := range a.JSONValue {
+func applyCommand(h held, payload []byte) (map[string]interface{}, error) {
+	next := make(map[string]interface{}, len(h.stored())+1)
+	for k, v := range h.stored() {
 		next[k] = v
 	}
 	raw := strings.TrimSpace(string(payload))
 
-	switch resolveKind(a) {
+	switch resolveKind(h) {
 	case kindBool:
 		switch strings.ToUpper(raw) {
 		case "ON", "TRUE", "1":

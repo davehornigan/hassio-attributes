@@ -9,105 +9,14 @@ import (
 	"fmt"
 
 	"github.com/davehornigan/hassio-attributes/ent"
-	"github.com/davehornigan/hassio-attributes/ent/attribute"
+	"github.com/davehornigan/hassio-attributes/ent/attributevalue"
 	"github.com/davehornigan/hassio-attributes/internal/attrs"
 	"github.com/davehornigan/hassio-attributes/internal/helpers"
 )
 
 // CreateAttribute is the resolver for the createAttribute field.
-func (r *mutationResolver) CreateAttribute(ctx context.Context, input ent.CreateAttributeInput, value any) (*ent.Attribute, error) {
-	vt := attribute.ValueTypeAuto
-	if input.ValueType != nil {
-		vt = *input.ValueType
-	}
-	stored, err := attrs.Store(vt, value)
-	if err != nil {
-		return nil, err
-	}
-	return r.Client.Attribute.Create().SetInput(input).SetJSONValue(stored).Save(ctx)
-}
-
-// CreateAttributeForUsers is the resolver for the createAttributeForUsers field.
-func (r *mutationResolver) CreateAttributeForUsers(ctx context.Context, input CreateAttributeForUsersInput, value any) ([]*ent.Attribute, error) {
-	vt := attribute.ValueTypeAuto
-	if input.ValueType != nil {
-		vt = *input.ValueType
-	}
-	// Checked once, before the transaction opens: the value is the same for
-	// everybody, so a wrong one is wrong for everybody.
-	stored, err := attrs.Store(vt, value)
-	if err != nil {
-		return nil, err
-	}
-
-	return r.createForUsers(ctx, input.UserIDs, func(c *ent.AttributeClient, userID string) *ent.AttributeCreate {
-		return c.Create().SetInput(ent.CreateAttributeInput{
-			UserID:        userID,
-			AttributeName: input.AttributeName,
-			ValueType:     input.ValueType,
-			Exposed:       input.Exposed,
-			Writable:      input.Writable,
-			Unit:          input.Unit,
-			DeviceClass:   input.DeviceClass,
-			StateClass:    input.StateClass,
-			Icon:          input.Icon,
-			DisplayName:   input.DisplayName,
-			EntitySlug:    input.EntitySlug,
-			ValueMin:      input.ValueMin,
-			ValueMax:      input.ValueMax,
-			ValueStep:     input.ValueStep,
-		}).SetJSONValue(stored)
-	})
-}
-
-// CopyAttributeToUsers is the resolver for the copyAttributeToUsers field.
-func (r *mutationResolver) CopyAttributeToUsers(ctx context.Context, id string, userIDs []string) ([]*ent.Attribute, error) {
-	uid, err := helpers.UUIDFromString(id)
-	if err != nil {
-		return nil, err
-	}
-	source, err := r.Client.Attribute.Get(ctx, *uid)
-	if err != nil {
-		return nil, err
-	}
-
-	return r.createForUsers(ctx, userIDs, func(c *ent.AttributeClient, userID string) *ent.AttributeCreate {
-		// Everything that describes the attribute travels; everything that
-		// identifies the row does not. The entity slug is part of the
-		// attribute's name in Home Assistant, not of the person's, so it
-		// travels too: the person's own part of the entity id is added
-		// around it.
-		create := c.Create().
-			SetUserID(userID).
-			SetAttributeName(source.AttributeName).
-			SetValueType(source.ValueType).
-			SetJSONValue(source.JSONValue).
-			SetUnit(source.Unit).
-			SetDeviceClass(source.DeviceClass).
-			SetStateClass(source.StateClass).
-			SetIcon(source.Icon).
-			SetDisplayName(source.DisplayName).
-			SetEntitySlug(source.EntitySlug)
-		// The flags and bounds keep their "nobody said" when the source
-		// never said: copying null as false would freeze the copy on
-		// today's default while the original still follows the current one.
-		if source.Exposed != nil {
-			create = create.SetExposed(*source.Exposed)
-		}
-		if source.Writable != nil {
-			create = create.SetWritable(*source.Writable)
-		}
-		if source.ValueMin != nil {
-			create = create.SetValueMin(*source.ValueMin)
-		}
-		if source.ValueMax != nil {
-			create = create.SetValueMax(*source.ValueMax)
-		}
-		if source.ValueStep != nil {
-			create = create.SetValueStep(*source.ValueStep)
-		}
-		return create
-	})
+func (r *mutationResolver) CreateAttribute(ctx context.Context, input ent.CreateAttributeInput) (*ent.Attribute, error) {
+	return r.Client.Attribute.Create().SetInput(input).Save(ctx)
 }
 
 // UpdateAttribute is the resolver for the updateAttribute field.
@@ -116,172 +25,7 @@ func (r *mutationResolver) UpdateAttribute(ctx context.Context, id string, input
 	if err != nil {
 		return nil, err
 	}
-	// SetInput applies every field the input carries, including the ones
-	// added for MQTT exposure. Listing them by hand meant a new field was
-	// silently ignored by this mutation.
 	return r.Client.Attribute.UpdateOneID(*uid).SetInput(input).Save(ctx)
-}
-
-// AdjustNumberAttribute is the resolver for the adjustNumberAttribute field.
-func (r *mutationResolver) AdjustNumberAttribute(ctx context.Context, input AdjustNumberAttributeInput) (*ent.Attribute, error) {
-	tx, err := r.Client.Tx(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		// Rollback is a no-op once the transaction is committed.
-		_ = tx.Rollback()
-	}()
-
-	// ForUpdate holds the row until the new value is written, so two rewards
-	// landing together add up instead of one overwriting the other.
-	current, err := tx.Attribute.Query().
-		Where(attribute.UserID(input.UserID), attribute.AttributeName(input.AttributeName)).
-		ForUpdate().
-		Only(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	value, err := numericValue(current.JSONValue)
-	if err != nil {
-		return nil, fmt.Errorf("%s of %s: %w", input.AttributeName, input.UserID, err)
-	}
-
-	value += input.Delta
-	if input.Min != nil && value < *input.Min {
-		value = *input.Min
-	}
-	if input.Max != nil && value > *input.Max {
-		value = *input.Max
-	}
-
-	next := make(map[string]interface{}, len(current.JSONValue)+1)
-	for k, v := range current.JSONValue {
-		next[k] = v
-	}
-	next["value"] = storeNumber(value)
-
-	updated, err := tx.Attribute.UpdateOneID(current.ID).SetJSONValue(next).Save(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return updated, nil
-}
-
-// SetNumberAttribute is the resolver for the setNumberAttribute field.
-func (r *mutationResolver) SetNumberAttribute(ctx context.Context, input SetNumberAttributeInput) (*ent.Attribute, error) {
-	tx, err := r.Client.Tx(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		// Rollback is a no-op once the transaction is committed.
-		_ = tx.Rollback()
-	}()
-
-	current, err := tx.Attribute.Query().
-		Where(attribute.UserID(input.UserID), attribute.AttributeName(input.AttributeName)).
-		ForUpdate().
-		Only(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	// Only the value key is written: a neighbouring only_fridays stays.
-	next := make(map[string]interface{}, len(current.JSONValue)+1)
-	for k, v := range current.JSONValue {
-		next[k] = v
-	}
-	next["value"] = storeNumber(input.Value)
-
-	updated, err := tx.Attribute.UpdateOneID(current.ID).SetJSONValue(next).Save(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return updated, nil
-}
-
-// SetStringAttribute is the resolver for the setStringAttribute field.
-func (r *mutationResolver) SetStringAttribute(ctx context.Context, input SetStringAttributeInput) (*ent.Attribute, error) {
-	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
-		next := copyValue(current)
-		next["value"] = input.Value
-		return next, nil
-	})
-}
-
-// SetBoolAttribute is the resolver for the setBoolAttribute field.
-func (r *mutationResolver) SetBoolAttribute(ctx context.Context, input SetBoolAttributeInput) (*ent.Attribute, error) {
-	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
-		next := copyValue(current)
-		next["value"] = input.Value
-		return next, nil
-	})
-}
-
-// ToggleBoolAttribute is the resolver for the toggleBoolAttribute field.
-func (r *mutationResolver) ToggleBoolAttribute(ctx context.Context, input ToggleBoolAttributeInput) (*ent.Attribute, error) {
-	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
-		was, ok := current["value"].(bool)
-		if !ok {
-			// setValue holds the row, so this reads what the flip will be
-			// applied to rather than what someone saw a moment ago.
-			return nil, fmt.Errorf("not a bool: %v", current["value"])
-		}
-		next := copyValue(current)
-		next["value"] = !was
-		return next, nil
-	})
-}
-
-// SetTimeAttribute is the resolver for the setTimeAttribute field.
-func (r *mutationResolver) SetTimeAttribute(ctx context.Context, input SetTimeAttributeInput) (*ent.Attribute, error) {
-	clock, ok := attrs.NormalizeClock(input.Time)
-	if !ok {
-		return nil, fmt.Errorf("not a time of day: %q", input.Time)
-	}
-	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
-		next := copyValue(current)
-		next["value"] = clock
-		// A time is stored like every other type now. Rows written before
-		// that leave their old keys here.
-		delete(next, "time")
-		delete(next, "only_fridays")
-		return next, nil
-	})
-}
-
-// SetDateAttribute is the resolver for the setDateAttribute field.
-func (r *mutationResolver) SetDateAttribute(ctx context.Context, input SetDateAttributeInput) (*ent.Attribute, error) {
-	normalized, ok := attrs.NormalizeDate(input.Date)
-	if !ok {
-		return nil, fmt.Errorf("not a date: %q", input.Date)
-	}
-	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
-		next := copyValue(current)
-		next["value"] = normalized
-		return next, nil
-	})
-}
-
-// SetDatetimeAttribute is the resolver for the setDatetimeAttribute field.
-func (r *mutationResolver) SetDatetimeAttribute(ctx context.Context, input SetDatetimeAttributeInput) (*ent.Attribute, error) {
-	normalized, ok := attrs.NormalizeMoment(input.Datetime)
-	if !ok {
-		return nil, fmt.Errorf("not a datetime: %q", input.Datetime)
-	}
-	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
-		next := copyValue(current)
-		next["value"] = normalized
-		return next, nil
-	})
 }
 
 // DeleteAttribute is the resolver for the deleteAttribute field.
@@ -303,35 +47,225 @@ func (r *mutationResolver) DeleteAttribute(ctx context.Context, id string) (*ent
 	return deleted, nil
 }
 
-// SyncUsers is the resolver for the syncUsers field.
-func (r *mutationResolver) SyncUsers(ctx context.Context) (*SyncUsersResult, error) {
-	if r.Syncer == nil {
-		return nil, fmt.Errorf("home assistant user sync is disabled (HA_SYNC_ENABLED)")
+// AssignAttribute is the resolver for the assignAttribute field.
+func (r *mutationResolver) AssignAttribute(ctx context.Context, input AssignAttributeInput) ([]*ent.AttributeValue, error) {
+	a, err := r.findAttribute(ctx, input.AttributeID, input.AttributeName)
+	if err != nil {
+		return nil, err
 	}
-
-	users, err := r.Syncer.SyncOnce(ctx)
+	// Checked once, before the transaction opens: the value is the same for
+	// everybody, so a wrong one is wrong for everybody.
+	stored, err := attrs.Store(a.ValueType, input.Value)
 	if err != nil {
 		return nil, err
 	}
 
-	// Names feed the MQTT device names, so ask the publisher to republish.
-	// Any replica may serve this request, and only the leader publishes:
-	// the request goes through the database, like every other change.
-	republished := false
+	return r.createForUsers(ctx, a, input.UserIDs, func(c *ent.AttributeValueClient, userID string) *ent.AttributeValueCreate {
+		create := c.Create().
+			SetUserID(userID).
+			SetAttributeID(a.ID).
+			SetJSONValue(stored)
+		if input.Exposed != nil {
+			create = create.SetExposed(*input.Exposed)
+		}
+		if input.Writable != nil {
+			create = create.SetWritable(*input.Writable)
+		}
+		return create
+	})
+}
+
+// UnassignAttribute is the resolver for the unassignAttribute field.
+func (r *mutationResolver) UnassignAttribute(ctx context.Context, id string) (*ent.AttributeValue, error) {
+	uid, err := helpers.UUIDFromString(id)
+	if err != nil {
+		return nil, err
+	}
+	removed, err := r.Client.AttributeValue.Query().Where(attributevalue.ID(*uid)).WithAttribute().Only(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.Client.AttributeValue.DeleteOneID(*uid).Exec(ctx); err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
+// CopyAttributeToUsers is the resolver for the copyAttributeToUsers field.
+func (r *mutationResolver) CopyAttributeToUsers(ctx context.Context, id string, userIDs []string) ([]*ent.AttributeValue, error) {
+	uid, err := helpers.UUIDFromString(id)
+	if err != nil {
+		return nil, err
+	}
+	source, err := r.Client.AttributeValue.Query().Where(attributevalue.ID(*uid)).WithAttribute().Only(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a, err := source.Edges.AttributeOrErr()
+	if err != nil {
+		return nil, err
+	}
+
+	return r.createForUsers(ctx, a, userIDs, func(c *ent.AttributeValueClient, userID string) *ent.AttributeValueCreate {
+		create := c.Create().
+			SetUserID(userID).
+			SetAttributeID(a.ID).
+			SetJSONValue(source.JSONValue)
+		// The overrides travel too: a copy of a hidden value is hidden.
+		// A source that never overrode anything produces a copy that
+		// follows the attribute, which is the normal state.
+		if source.Exposed != nil {
+			create = create.SetExposed(*source.Exposed)
+		}
+		if source.Writable != nil {
+			create = create.SetWritable(*source.Writable)
+		}
+		return create
+	})
+}
+
+// UpdateAttributeValue is the resolver for the updateAttributeValue field.
+func (r *mutationResolver) UpdateAttributeValue(ctx context.Context, id string, input ent.UpdateAttributeValueInput) (*ent.AttributeValue, error) {
+	uid, err := helpers.UUIDFromString(id)
+	if err != nil {
+		return nil, err
+	}
+	return r.Client.AttributeValue.UpdateOneID(*uid).SetInput(input).Save(ctx)
+}
+
+// AdjustNumberAttribute is the resolver for the adjustNumberAttribute field.
+func (r *mutationResolver) AdjustNumberAttribute(ctx context.Context, input AdjustNumberAttributeInput) (*ent.AttributeValue, error) {
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
+		was, err := asNumber(current["value"])
+		if err != nil {
+			return nil, err
+		}
+		next := was + input.Delta
+		if input.Min != nil && next < *input.Min {
+			next = *input.Min
+		}
+		if input.Max != nil && next > *input.Max {
+			next = *input.Max
+		}
+		out := copyValue(current)
+		// Whole numbers stay whole: benefit_money is counted, not measured.
+		if next == float64(int64(next)) {
+			out["value"] = int64(next)
+		} else {
+			out["value"] = next
+		}
+		return out, nil
+	})
+}
+
+// SetNumberAttribute is the resolver for the setNumberAttribute field.
+func (r *mutationResolver) SetNumberAttribute(ctx context.Context, input SetNumberAttributeInput) (*ent.AttributeValue, error) {
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
+		next := copyValue(current)
+		if input.Value == float64(int64(input.Value)) {
+			next["value"] = int64(input.Value)
+		} else {
+			next["value"] = input.Value
+		}
+		return next, nil
+	})
+}
+
+// SetStringAttribute is the resolver for the setStringAttribute field.
+func (r *mutationResolver) SetStringAttribute(ctx context.Context, input SetStringAttributeInput) (*ent.AttributeValue, error) {
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
+		next := copyValue(current)
+		next["value"] = input.Value
+		return next, nil
+	})
+}
+
+// SetBoolAttribute is the resolver for the setBoolAttribute field.
+func (r *mutationResolver) SetBoolAttribute(ctx context.Context, input SetBoolAttributeInput) (*ent.AttributeValue, error) {
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
+		next := copyValue(current)
+		next["value"] = input.Value
+		return next, nil
+	})
+}
+
+// ToggleBoolAttribute is the resolver for the toggleBoolAttribute field.
+func (r *mutationResolver) ToggleBoolAttribute(ctx context.Context, input ToggleBoolAttributeInput) (*ent.AttributeValue, error) {
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
+		was, ok := current["value"].(bool)
+		if !ok {
+			return nil, fmt.Errorf("not a bool: %v", current["value"])
+		}
+		next := copyValue(current)
+		next["value"] = !was
+		return next, nil
+	})
+}
+
+// SetTimeAttribute is the resolver for the setTimeAttribute field.
+func (r *mutationResolver) SetTimeAttribute(ctx context.Context, input SetTimeAttributeInput) (*ent.AttributeValue, error) {
+	clock, ok := attrs.NormalizeClock(input.Time)
+	if !ok {
+		return nil, fmt.Errorf("not a time of day: %q", input.Time)
+	}
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
+		next := copyValue(current)
+		next["value"] = clock
+		// A row still in the old shape leaves it here, rather than keeping
+		// two clocks that can drift apart.
+		delete(next, "time")
+		delete(next, "only_fridays")
+		return next, nil
+	})
+}
+
+// SetDateAttribute is the resolver for the setDateAttribute field.
+func (r *mutationResolver) SetDateAttribute(ctx context.Context, input SetDateAttributeInput) (*ent.AttributeValue, error) {
+	date, ok := attrs.NormalizeDate(input.Date)
+	if !ok {
+		return nil, fmt.Errorf("not a date: %q", input.Date)
+	}
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
+		next := copyValue(current)
+		next["value"] = date
+		return next, nil
+	})
+}
+
+// SetDatetimeAttribute is the resolver for the setDatetimeAttribute field.
+func (r *mutationResolver) SetDatetimeAttribute(ctx context.Context, input SetDatetimeAttributeInput) (*ent.AttributeValue, error) {
+	moment, ok := attrs.NormalizeMoment(input.Datetime)
+	if !ok {
+		return nil, fmt.Errorf("not a moment: %q", input.Datetime)
+	}
+	return r.setValue(ctx, input.UserID, input.AttributeName, func(current map[string]interface{}) (map[string]interface{}, error) {
+		next := copyValue(current)
+		next["value"] = moment
+		return next, nil
+	})
+}
+
+// SyncUsers is the resolver for the syncUsers field.
+func (r *mutationResolver) SyncUsers(ctx context.Context) (*SyncUsersResult, error) {
+	if r.Syncer == nil {
+		return nil, fmt.Errorf("the home assistant sync is disabled (HA_SYNC_ENABLED)")
+	}
+	n, err := r.Syncer.SyncOnce(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := &SyncUsersResult{Users: n}
 	if r.Publisher != nil {
 		if err := r.Publisher.AnnounceReconcile(ctx); err != nil {
 			return nil, fmt.Errorf("users synced, but announcing the reconcile failed: %w", err)
 		}
-		republished = true
+		out.Republished = true
 	}
-	return &SyncUsersResult{Users: users, Republished: republished}, nil
+	return out, nil
 }
 
 // CreateUser is the resolver for the createUser field.
 func (r *mutationResolver) CreateUser(ctx context.Context, input ent.CreateUserInput) (*ent.User, error) {
-	// r.Client, not ent.FromContext: nothing puts a transactional client in
-	// the context here, so FromContext returns nil and this panicked on
-	// every call.
 	return r.Client.User.Create().SetInput(input).Save(ctx)
 }
 
@@ -341,31 +275,7 @@ func (r *mutationResolver) UpdateUser(ctx context.Context, id string, input ent.
 	if err != nil {
 		return nil, err
 	}
-	update := r.Client.User.UpdateOneID(*uid)
-
-	if input.ExternalID != nil {
-		update.SetExternalID(*input.ExternalID)
-	}
-
-	return update.Save(ctx)
-}
-
-// CreateAttribute is the resolver for the createAttribute field.
-func (r *createUserInputResolver) CreateAttribute(ctx context.Context, obj *ent.CreateUserInput, data []*ent.CreateAttributeInput) error {
-	builders := make([]*ent.AttributeCreate, len(data))
-	for i := range data {
-		builders[i] = r.Client.Attribute.Create().SetInput(*data[i])
-	}
-	attributes, err := r.Client.Attribute.CreateBulk(builders...).Save(ctx)
-	if err != nil {
-		return err
-	}
-	ids := make([]string, len(attributes))
-	for i := range attributes {
-		ids[i] = attributes[i].ID.String()
-	}
-
-	return nil
+	return r.Client.User.UpdateOneID(*uid).SetInput(input).Save(ctx)
 }
 
 // Mutation returns MutationResolver implementation.

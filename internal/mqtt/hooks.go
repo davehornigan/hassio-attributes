@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/davehornigan/hassio-attributes/ent"
+	"github.com/davehornigan/hassio-attributes/ent/attributevalue"
 	"github.com/davehornigan/hassio-attributes/ent/hook"
 )
 
@@ -22,28 +23,35 @@ func skipped(ctx context.Context) bool {
 	return v
 }
 
-// Hook announces every attribute mutation, whichever way it arrived: the
-// GraphQL API, the card, or a command from Home Assistant.
+// ValueHook announces every change to one person's copy of an attribute,
+// whichever way it arrived: the GraphQL API, the page, or a command from Home
+// Assistant.
 //
 // It does not publish directly. Only one replica holds the publisher lock, and
 // a mutation can land on any of them, so the change goes out over Postgres
 // NOTIFY and the leader turns it into MQTT. Announcing happens after the
 // mutation succeeded and off the request path; a lost notification is picked
 // up by the periodic reconcile.
-func (p *Publisher) Hook() ent.Hook {
+func (p *Publisher) ValueHook() ent.Hook {
 	return hook.On(func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
-			am, ok := m.(*ent.AttributeMutation)
+			vm, ok := m.(*ent.AttributeValueMutation)
 			if !ok {
 				return next.Mutate(ctx, m)
 			}
 
 			// A delete has to be read before it happens: afterwards there is
-			// nothing left to build the topics from.
-			var doomed *ent.Attribute
-			if am.Op().Is(ent.OpDelete | ent.OpDeleteOne) {
-				if id, exists := am.ID(); exists {
-					doomed, _ = p.db.Attribute.Get(ctx, id)
+			// nothing left to build the topics from, and the name now lives
+			// in a second row the deleted one pointed at.
+			var doomedUser, doomedName string
+			if vm.Op().Is(ent.OpDelete | ent.OpDeleteOne) {
+				if id, exists := vm.ID(); exists {
+					if v, err := p.db.AttributeValue.Query().
+						Where(attributevalue.ID(id)).WithAttribute().Only(ctx); err == nil {
+						if h, err := hold(v); err == nil {
+							doomedUser, doomedName = h.userID(), h.name()
+						}
+					}
 				}
 			}
 
@@ -52,12 +60,11 @@ func (p *Publisher) Hook() ent.Hook {
 				return value, err
 			}
 
-			if doomed != nil {
+			if doomedName != "" {
 				p.async(func(bg context.Context) error {
 					return p.announce(bg, changeEvent{
-						ID:            doomed.ID,
-						UserID:        doomed.UserID,
-						AttributeName: doomed.AttributeName,
+						UserID:        doomedUser,
+						AttributeName: doomedName,
 						Deleted:       true,
 					})
 				})
@@ -65,17 +72,85 @@ func (p *Publisher) Hook() ent.Hook {
 			}
 
 			var ev changeEvent
-			switch a := value.(type) {
-			case *ent.Attribute:
-				ev = changeEvent{ID: a.ID, UserID: a.UserID, AttributeName: a.AttributeName}
+			switch v := value.(type) {
+			case *ent.AttributeValue:
+				ev = changeEvent{ID: v.ID, UserID: v.UserID}
 			default:
-				got, exists := am.ID()
+				got, exists := vm.ID()
 				if !exists {
 					return value, nil
 				}
 				ev = changeEvent{ID: got}
 			}
 			p.async(func(bg context.Context) error { return p.announce(bg, ev) })
+			return value, nil
+		})
+	}, ent.OpCreate|ent.OpUpdate|ent.OpUpdateOne|ent.OpDelete|ent.OpDeleteOne)
+}
+
+// AttributeHook announces a change to the description itself. One icon edit
+// now reaches every person holding the attribute, which is the whole reason
+// the description stopped being copied per person.
+//
+// A delete asks for a full reconcile instead of naming entities: the values
+// go with it by cascade, and reading them back after the fact is not
+// possible. The reconcile retracts whatever is left without a row.
+func (p *Publisher) AttributeHook() ent.Hook {
+	return hook.On(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			am, ok := m.(*ent.AttributeMutation)
+			if !ok {
+				return next.Mutate(ctx, m)
+			}
+
+			// Read the copies before a delete removes them, so each entity
+			// can be retracted by name rather than guessed at afterwards.
+			var doomed [][2]string
+			if am.Op().Is(ent.OpDelete | ent.OpDeleteOne) {
+				if id, exists := am.ID(); exists {
+					if values, err := p.db.AttributeValue.Query().
+						Where(attributevalue.AttributeID(id)).WithAttribute().All(ctx); err == nil {
+						for _, v := range values {
+							if h, err := hold(v); err == nil {
+								doomed = append(doomed, [2]string{h.userID(), h.name()})
+							}
+						}
+					}
+				}
+			}
+
+			value, err := next.Mutate(ctx, m)
+			if err != nil || skipped(ctx) {
+				return value, err
+			}
+
+			if len(doomed) > 0 {
+				p.async(func(bg context.Context) error {
+					for _, pair := range doomed {
+						if err := p.announce(bg, changeEvent{
+							UserID:        pair[0],
+							AttributeName: pair[1],
+							Deleted:       true,
+						}); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
+				return value, nil
+			}
+
+			id, exists := am.ID()
+			if !exists {
+				if a, ok := value.(*ent.Attribute); ok {
+					id = a.ID
+				} else {
+					return value, nil
+				}
+			}
+			p.async(func(bg context.Context) error {
+				return p.announce(bg, changeEvent{AttributeID: id})
+			})
 			return value, nil
 		})
 	}, ent.OpCreate|ent.OpUpdate|ent.OpUpdateOne|ent.OpDelete|ent.OpDeleteOne)

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/davehornigan/hassio-attributes/ent"
-	"github.com/davehornigan/hassio-attributes/ent/attribute"
+	"github.com/davehornigan/hassio-attributes/ent/attributevalue"
 	"github.com/davehornigan/hassio-attributes/internal/attrs"
 	"github.com/davehornigan/hassio-attributes/pkg/config"
 	"github.com/eclipse/paho.golang/autopaho"
@@ -152,24 +152,32 @@ func (p *Publisher) Reconcile(ctx context.Context) error {
 	// Device names live in the users table, filled by the Home Assistant sync.
 	p.refreshNames(ctx)
 
-	all, err := p.db.Attribute.Query().All(ctx)
+	// Values, with their attributes alongside: a person without a value for
+	// an attribute simply does not have it, and nothing is published for
+	// them.
+	all, err := p.db.AttributeValue.Query().WithAttribute().All(ctx)
 	if err != nil {
-		return fmt.Errorf("load attributes: %w", err)
+		return fmt.Errorf("load attribute values: %w", err)
 	}
 
 	var exposed int
-	for _, a := range all {
-		if attrs.Exposed(a) {
-			if err := p.PublishAttribute(ctx, a); err != nil {
-				p.log.WithError(err).WithField("attribute", a.AttributeName).
+	for _, v := range all {
+		h, err := hold(v)
+		if err != nil {
+			p.log.WithError(err).Error("mqtt: publish failed")
+			continue
+		}
+		if attrs.Exposed(h.v, h.a) {
+			if err := p.PublishValue(ctx, h); err != nil {
+				p.log.WithError(err).WithField("attribute", h.name()).
 					Error("mqtt: publish failed")
 				continue
 			}
 			exposed++
 			continue
 		}
-		if err := p.RetractAttribute(ctx, a); err != nil {
-			p.log.WithError(err).WithField("attribute", a.AttributeName).
+		if err := p.retractKey(ctx, h.userID(), h.name()); err != nil {
+			p.log.WithError(err).WithField("attribute", h.name()).
 				Warn("mqtt: retract failed")
 		}
 	}
@@ -178,53 +186,48 @@ func (p *Publisher) Reconcile(ctx context.Context) error {
 	return nil
 }
 
-// PublishAttribute sends discovery and state for one attribute and clears any
-// config left behind under another component.
-func (p *Publisher) PublishAttribute(ctx context.Context, a *ent.Attribute) error {
-	k := resolveKind(a)
-	if attrs.Writable(a) && !writableSupported(k) {
-		p.log.WithField("attribute", a.AttributeName).
+// PublishValue sends discovery and state for one person's copy of an
+// attribute and clears any config left behind under another component.
+func (p *Publisher) PublishValue(ctx context.Context, h held) error {
+	k := resolveKind(h)
+	if attrs.Writable(h.v, h.a) && !writableSupported(k) {
+		p.log.WithField("attribute", h.name()).
 			Warn("mqtt: writable is not supported for a JSON value, publishing read-only")
 	}
 
-	c, cfg := buildDiscovery(a, p.deviceName(a.UserID), p.userSlug(a.UserID), p.topics)
+	userID, name := h.userID(), h.name()
+	c, cfg := buildDiscovery(h, p.deviceName(userID), p.userSlug(userID), p.topics)
 
 	payload, err := jsonMarshal(cfg)
 	if err != nil {
 		return fmt.Errorf("marshal discovery: %w", err)
 	}
-	if err := p.publish(ctx, p.topics.discovery(c, a.UserID, a.AttributeName), payload, true); err != nil {
+	if err := p.publish(ctx, p.topics.discovery(c, userID, name), payload, true); err != nil {
 		return fmt.Errorf("publish discovery: %w", err)
 	}
 
-	state, err := envelope(a)
+	state, err := envelope(h)
 	if err != nil {
 		return fmt.Errorf("marshal state: %w", err)
 	}
-	if err := p.publish(ctx, p.topics.state(a.UserID, a.AttributeName), state, true); err != nil {
+	if err := p.publish(ctx, p.topics.state(userID, name), state, true); err != nil {
 		return fmt.Errorf("publish state: %w", err)
 	}
 
-	// Changing value_type or writable moves the entity to a different
-	// component, and the previous config would otherwise linger as a zombie
-	// entity that never updates.
-	p.retractOthers(ctx, a, c)
+	// Changing writable moves the entity to a different component, and the
+	// previous config would otherwise linger as a zombie entity that never
+	// updates.
+	p.retractOthers(ctx, userID, name, c)
 
-	cmdTopic := p.topics.command(a.UserID, a.AttributeName)
+	cmdTopic := p.topics.command(userID, name)
 	p.mu.Lock()
 	if cfg["command_topic"] != nil {
-		p.commandIndex[cmdTopic] = a.ID
+		p.commandIndex[cmdTopic] = h.v.ID
 	} else {
 		delete(p.commandIndex, cmdTopic)
 	}
 	p.mu.Unlock()
 	return nil
-}
-
-// RetractAttribute removes every entity this attribute may have created and
-// clears its retained state.
-func (p *Publisher) RetractAttribute(ctx context.Context, a *ent.Attribute) error {
-	return p.retractKey(ctx, a.UserID, a.AttributeName)
 }
 
 // retractKey works from the topic coordinates alone, so a row that is already
@@ -258,12 +261,12 @@ func (p *Publisher) periodicReconcile(ctx context.Context) {
 	}
 }
 
-func (p *Publisher) retractOthers(ctx context.Context, a *ent.Attribute, keep Component) {
+func (p *Publisher) retractOthers(ctx context.Context, userID, name string, keep Component) {
 	for _, c := range allComponents {
 		if c == keep {
 			continue
 		}
-		if err := p.publish(ctx, p.topics.discovery(c, a.UserID, a.AttributeName), nil, true); err != nil {
+		if err := p.publish(ctx, p.topics.discovery(c, userID, name), nil, true); err != nil {
 			p.log.WithError(err).Debug("mqtt: stale config retraction failed")
 		}
 	}
@@ -292,43 +295,86 @@ func (p *Publisher) handleCommand(ctx context.Context, msg *paho.Publish) error 
 		return fmt.Errorf("no writable attribute behind this topic")
 	}
 
-	a, err := p.db.Attribute.Get(ctx, id)
+	v, err := p.db.AttributeValue.Query().Where(attributevalue.ID(id)).WithAttribute().Only(ctx)
 	if err != nil {
-		return fmt.Errorf("load attribute: %w", err)
+		return fmt.Errorf("load attribute value: %w", err)
 	}
-	next, err := applyCommand(a, msg.Payload)
+	h, err := hold(v)
+	if err != nil {
+		return err
+	}
+	next, err := applyCommand(h, msg.Payload)
 	if err != nil {
 		return err
 	}
 
-	updated, err := p.db.Attribute.UpdateOneID(a.ID).SetJSONValue(next).Save(WithoutPublish(ctx))
+	updated, err := p.db.AttributeValue.UpdateOneID(v.ID).SetJSONValue(next).Save(WithoutPublish(ctx))
 	if err != nil {
 		return fmt.Errorf("store value: %w", err)
 	}
+	// The update returns the row without its edges; the attribute has not
+	// changed, so it is carried over rather than read again.
+	updated.Edges.Attribute = h.a
+	h.v = updated
+
 	p.log.WithFields(logrus.Fields{
-		"attribute": updated.AttributeName,
-		"user":      updated.UserID,
+		"attribute": h.name(),
+		"user":      h.userID(),
 	}).Info("mqtt: attribute updated from home assistant")
 
 	// Publishing state only now is what makes optimistic:false honest.
-	state, err := envelope(updated)
+	state, err := envelope(h)
 	if err != nil {
 		return fmt.Errorf("marshal state: %w", err)
 	}
-	return p.publish(ctx, p.topics.state(updated.UserID, updated.AttributeName), state, true)
+	return p.publish(ctx, p.topics.state(h.userID(), h.name()), state, true)
 }
 
-// PublishByID is the entry point for the ent hooks: it reloads the attribute
-// and mirrors whatever it now says.
+// PublishByID is the entry point for the ent hooks: it reloads one person's
+// copy of an attribute and mirrors whatever it now says.
 func (p *Publisher) PublishByID(ctx context.Context, id uuid.UUID) error {
-	a, err := p.db.Attribute.Query().Where(attribute.ID(id)).Only(ctx)
+	v, err := p.db.AttributeValue.Query().Where(attributevalue.ID(id)).WithAttribute().Only(ctx)
 	if err != nil {
 		return err
 	}
-	if !attrs.Exposed(a) {
-		return p.RetractAttribute(ctx, a)
+	h, err := hold(v)
+	if err != nil {
+		return err
 	}
-	return p.PublishAttribute(ctx, a)
+	if !attrs.Exposed(h.v, h.a) {
+		return p.retractKey(ctx, h.userID(), h.name())
+	}
+	return p.PublishValue(ctx, h)
+}
+
+// PublishAttribute republishes every copy of one attribute. A change to the
+// description — an icon, a bound, the house rule on exposure — reaches as
+// many entities as there are people holding it, which is the point of the
+// description living in one row.
+func (p *Publisher) PublishAttribute(ctx context.Context, attrID uuid.UUID) error {
+	values, err := p.db.AttributeValue.Query().
+		Where(attributevalue.AttributeID(attrID)).
+		WithAttribute().
+		All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, v := range values {
+		h, err := hold(v)
+		if err != nil {
+			return err
+		}
+		if !attrs.Exposed(h.v, h.a) {
+			if err := p.retractKey(ctx, h.userID(), h.name()); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := p.PublishValue(ctx, h); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func jsonMarshal(v interface{}) ([]byte, error) { return json.Marshal(v) }

@@ -28,6 +28,7 @@ import (
 	"github.com/davehornigan/hassio-attributes/graph"
 	"github.com/davehornigan/hassio-attributes/internal/attrs"
 	"github.com/davehornigan/hassio-attributes/internal/ha"
+	"github.com/davehornigan/hassio-attributes/internal/legacy"
 	mqttpub "github.com/davehornigan/hassio-attributes/internal/mqtt"
 	"github.com/davehornigan/hassio-attributes/internal/web"
 )
@@ -66,10 +67,28 @@ func main() {
 
 	// Every clock is stored in UTC, whichever zone it arrived in. Registered
 	// before anything else so no write path can bypass it.
-	client.Attribute.Use(attrs.NormalizeHook())
+	client.AttributeValue.Use(attrs.NormalizeHook())
+
+	// The rows written before attributes were split from the people holding
+	// them. The old table has to step aside before ent builds the new one in
+	// its place, and is read back into the new shape once it has.
+	raw, err := mqttpub.RawDB(dbCfg.GetDsnString())
+	if err != nil {
+		log.WithError(err).Fatal("failed to open the migration connection")
+	}
+	defer raw.Close()
+
+	legacyLog := log.WithField("component", "legacy")
+	if err := legacy.PrepareSchema(context.Background(), raw, legacyLog); err != nil {
+		log.WithError(err).Fatal("failed preparing the old attributes table")
+	}
 
 	if err := client.Schema.Create(context.Background()); err != nil {
 		log.WithError(err).Fatal("failed creating schema")
+	}
+
+	if err := legacy.Split(context.Background(), raw, client, legacyLog); err != nil {
+		log.WithError(err).Fatal("failed splitting the old attributes table")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -83,16 +102,19 @@ func main() {
 		mqttLog := log.WithField("component", "mqtt")
 		dsn := dbCfg.GetDsnString()
 
-		raw, err := mqttpub.RawDB(dsn)
+		notifyDB, err := mqttpub.RawDB(dsn)
 		if err != nil {
 			log.WithError(err).Fatal("failed to open notify connection")
 		}
-		defer raw.Close()
+		defer notifyDB.Close()
 
-		publisher = mqttpub.New(client, raw, dsn, mqttCfg, mqttLog)
-		// Registered on every replica: the hook only announces the change,
-		// the leader is the one that publishes it.
-		client.Attribute.Use(publisher.Hook())
+		publisher = mqttpub.New(client, notifyDB, dsn, mqttCfg, mqttLog)
+		// Registered on every replica: the hooks only announce the change,
+		// the leader is the one that publishes it. Two of them, because a
+		// change to a description reaches every person holding it while a
+		// change to a value reaches one.
+		client.AttributeValue.Use(publisher.ValueHook())
+		client.Attribute.Use(publisher.AttributeHook())
 
 		go func() {
 			if err := mqttpub.RunAsLeader(ctx, dsn, mqttLog, publisher.Run); err != nil {
@@ -164,6 +186,10 @@ func main() {
 			ctx = context.WithValue(ctx, "request_id", rid)
 			ctx = context.WithValue(ctx, "logger", log.WithField("request_id", rid))
 		}
+		// Somewhere for this request to keep the attribute descriptions its
+		// values point at: a list of everybody's values would otherwise read
+		// the same handful of rows once per person.
+		ctx = graph.WithAttributeCache(ctx)
 		return next(ctx)
 	})
 

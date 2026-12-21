@@ -13,15 +13,19 @@ import (
 // the attribute without decoding a global id out of the REST sensor.
 func TestEnvelopeCarriesTheRowIdentity(t *testing.T) {
 	id := uuid.New()
-	a := &ent.Attribute{
-		ID:            id,
-		UserID:        "0870cc52019f46f696e3817c2b27d9d0",
-		AttributeName: "sick_leave",
-		JSONValue:     map[string]interface{}{"value": false},
-		UpdatedAt:     time.Now(),
+	h := held{
+		v: &ent.AttributeValue{
+			ID:        id,
+			UserID:    "0870cc52019f46f696e3817c2b27d9d0",
+			JSONValue: map[string]interface{}{"value": false},
+			UpdatedAt: time.Now(),
+		},
+		a: &ent.Attribute{
+			Name: "sick_leave",
+		},
 	}
 
-	raw, err := envelope(a)
+	raw, err := envelope(h)
 	if err != nil {
 		t.Fatalf("envelope: %v", err)
 	}
@@ -45,14 +49,18 @@ func TestEnvelopeCarriesTheRowIdentity(t *testing.T) {
 // A command must not fold the metadata back into the stored value: it is read
 // from the row, never from the envelope we published.
 func TestCommandDoesNotStoreEnvelopeMetadata(t *testing.T) {
-	a := &ent.Attribute{
-		ID:            uuid.New(),
-		UserID:        "u",
-		AttributeName: "sleep_time",
-		JSONValue:     map[string]interface{}{"time": "21:00:00", "only_fridays": false},
+	h := held{
+		v: &ent.AttributeValue{
+			ID:        uuid.New(),
+			UserID:    "u",
+			JSONValue: map[string]interface{}{"time": "21:00:00", "only_fridays": false},
+		},
+		a: &ent.Attribute{
+			Name: "sleep_time",
+		},
 	}
 
-	next, err := applyCommand(a, []byte("23:30:00"))
+	next, err := applyCommand(h, []byte("23:30:00"))
 	if err != nil {
 		t.Fatalf("applyCommand: %v", err)
 	}
@@ -78,15 +86,19 @@ func TestCommandDoesNotStoreEnvelopeMetadata(t *testing.T) {
 // no date. Home Assistant turns it into a moment with today_at, because it is
 // the one that knows the house's zone.
 func TestTimePublishesTheStoredClock(t *testing.T) {
-	a := &ent.Attribute{
-		ID:            uuid.New(),
-		UserID:        "u",
-		AttributeName: "sleep_time",
-		Writable:      ptr(false),
-		JSONValue:     map[string]interface{}{"time": "21:00:00", "only_fridays": false},
+	h := held{
+		v: &ent.AttributeValue{
+			ID:        uuid.New(),
+			UserID:    "u",
+			JSONValue: map[string]interface{}{"time": "21:00:00", "only_fridays": false},
+		},
+		a: &ent.Attribute{
+			Name:     "sleep_time",
+			Writable: ptr(false),
+		},
 	}
 
-	raw, err := envelope(a)
+	raw, err := envelope(h)
 	if err != nil {
 		t.Fatalf("envelope: %v", err)
 	}
@@ -108,14 +120,18 @@ func TestTimePublishesTheStoredClock(t *testing.T) {
 
 // A writable time stays a bare clock: the time platform rejects a datetime.
 func TestWritableTimeStaysAClock(t *testing.T) {
-	a := &ent.Attribute{
-		ID:            uuid.New(),
-		UserID:        "u",
-		AttributeName: "sleep_time",
-		Writable:      ptr(true),
-		JSONValue:     map[string]interface{}{"time": "21:00:00"},
+	h := held{
+		v: &ent.AttributeValue{
+			ID:        uuid.New(),
+			UserID:    "u",
+			JSONValue: map[string]interface{}{"time": "21:00:00"},
+		},
+		a: &ent.Attribute{
+			Name:     "sleep_time",
+			Writable: ptr(true),
+		},
 	}
-	raw, err := envelope(a)
+	raw, err := envelope(h)
 	if err != nil {
 		t.Fatalf("envelope: %v", err)
 	}
@@ -133,15 +149,19 @@ func TestWritableTimeStaysAClock(t *testing.T) {
 // same way again. Deliberately uses a camelCase key the service does not know,
 // so the test keeps its meaning whatever the real attributes are called.
 func TestKeysAreNeverRewritten(t *testing.T) {
-	a := &ent.Attribute{
-		ID:            uuid.New(),
-		UserID:        "u",
-		AttributeName: "sleep_time",
-		Writable:      ptr(true),
-		JSONValue:     map[string]interface{}{"time": "21:00:00", "someFlag": true},
+	h := held{
+		v: &ent.AttributeValue{
+			ID:        uuid.New(),
+			UserID:    "u",
+			JSONValue: map[string]interface{}{"time": "21:00:00", "someFlag": true},
+		},
+		a: &ent.Attribute{
+			Name:     "sleep_time",
+			Writable: ptr(true),
+		},
 	}
 
-	raw, err := envelope(a)
+	raw, err := envelope(h)
 	if err != nil {
 		t.Fatalf("envelope: %v", err)
 	}
@@ -156,7 +176,7 @@ func TestKeysAreNeverRewritten(t *testing.T) {
 		t.Errorf("a snake_case twin appeared: %v", published)
 	}
 
-	next, err := applyCommand(a, []byte("22:15:00"))
+	next, err := applyCommand(h, []byte("22:15:00"))
 	if err != nil {
 		t.Fatalf("applyCommand: %v", err)
 	}
