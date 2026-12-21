@@ -488,7 +488,8 @@ function iconImg(icon) {
 
 function iconURL(icon) {
   const name = icon.startsWith("mdi:") ? icon.slice(4) : icon;
-  return `https://api.iconify.design/mdi/${encodeURIComponent(name)}.svg?color=%23888888`;
+  // Served by this binary. Nothing here reaches outside the house.
+  return `/icons/mdi/${encodeURIComponent(name)}.svg`;
 }
 
 // control builds the editor the type deserves: a switch for a flag, a clock
@@ -881,36 +882,84 @@ function defaultField(valueType, value) {
   return text("defaultValue", "Default value", has ? String(value) : "", placeholder);
 }
 
-// A plain yes or no gets the switch it deserves. The three-state fields next
-// to it stay dropdowns because "default" is a third answer, but a person is
-// either published or not.
-function toggleField(name, label, checked) {
+// ---- the yes/no field ------------------------------------------------------
+
+// One component for every yes-or-no setting on this page, in two shapes.
+//
+// A plain one — a person publishes or they do not — is the switch alone.
+//
+// One that can defer to the level above it has three states, and a dropdown
+// reading default / yes / no told you nothing about which way "default"
+// currently falls. So an unset field is a button that offers to decide, and a
+// decided one is the switch plus a reset that hands the question back. The
+// switch starts where the inherited answer already stood, so pressing set and
+// then save changes nothing by itself.
+//
+// The answer travels in a hidden input under the field's own name — "" for
+// unset, "true" or "false" once decided — which is what readFields expects,
+// whether the field is in a dialog or in a drawer.
+function switchField(name, label, { value, fallback, note } = {}) {
+  const overridable = fallback !== undefined;
   const field = document.createElement("div");
   field.className = "toggle-field";
 
   const caption = document.createElement("span");
+  caption.className = "toggle-label";
   caption.textContent = label;
+
+  const state = document.createElement("input");
+  state.type = "hidden";
+  state.name = name;
+
+  const controls = document.createElement("span");
+  controls.className = "toggle-controls";
+
+  field.append(caption, controls);
+  field.prepend(state);
 
   const sw = document.createElement("label");
   sw.className = "switch";
-  const input = document.createElement("input");
-  input.type = "checkbox";
-  input.name = name;
-  input.checked = !!checked;
+  const box = document.createElement("input");
+  box.type = "checkbox";
   const slider = document.createElement("span");
   slider.className = "slider";
-  sw.append(input, slider);
+  sw.append(box, slider);
+  box.addEventListener("change", () => { state.value = String(box.checked); });
 
-  field.append(caption, sw);
+  if (!overridable) {
+    box.checked = !!value;
+    state.value = String(box.checked);
+    controls.append(sw);
+    return field;
+  }
+
+  const inherited = document.createElement("span");
+  inherited.className = "meta inherited";
+
+  const set = button("set", () => show(!!fallback), "link");
+  const reset = button("reset", () => show(null), "link");
+
+  function show(decided) {
+    controls.replaceChildren();
+    if (decided === null) {
+      state.value = "";
+      inherited.textContent = `default — ${fallback ? "yes" : "no"}${note ? ` (${note})` : ""}`;
+      controls.append(inherited, set);
+      return;
+    }
+    box.checked = decided;
+    state.value = String(decided);
+    controls.append(sw, reset);
+  }
+
+  show(value === null || value === undefined ? null : !!value);
   return field;
 }
 
-// Three states, not two: unset means nobody said, and such a row follows
-// whatever the level above it says. Flattening that to a checkbox would write
-// a decision nobody made.
-function flagField(name, label, value) {
-  return select(name, label, [["", "default"], ["true", "yes"], ["false", "no"]],
-    value === null || value === undefined ? "" : String(value));
+// What this page calls its two overridable flags. Named so the call sites read
+// as what they are rather than as a pile of arguments.
+function flagField(name, label, value, fallback, note) {
+  return switchField(name, label, { value, fallback, note });
 }
 
 // ---- icon picker -----------------------------------------------------------
@@ -954,7 +1003,7 @@ function iconField(value) {
     timer = setTimeout(async () => {
       try {
         const res = await fetch(
-          `https://api.iconify.design/search?query=${encodeURIComponent(query)}&prefix=mdi&limit=36`
+          `/icons/search?q=${encodeURIComponent(query)}&limit=36`
         );
         const body = await res.json();
         results.replaceChildren();
@@ -975,8 +1024,8 @@ function iconField(value) {
           results.append(b);
         }
       } catch (e) {
-        // Offline, or the CDN is unreachable. The text field is the whole
-        // feature without it, so say nothing and let it be typed.
+        // The service itself is unreachable, which the rest of the page is
+        // about to say far more loudly. The field still takes a typed name.
         results.replaceChildren();
       }
     }, 250);
@@ -1050,8 +1099,8 @@ function fillAttributeFields(fields, a) {
     number("valueMin", "Minimum", a?.valueMin),
     number("valueMax", "Maximum", a?.valueMax),
     number("valueStep", "Step", a?.valueStep),
-    flagField("exposed", "Published to HA", a ? a.exposed : null),
-    flagField("writable", "Writable from HA", a ? a.writable : null),
+    flagField("exposed", "Published to HA", a ? a.exposed : null, true, "everything is published unless said otherwise"),
+    flagField("writable", "Writable from HA", a ? a.writable : null, false, "Home Assistant cannot write it back"),
     defaultField(type, a ? a.defaultValue : null)
   );
   const reachNote = document.createElement("p");
@@ -1095,7 +1144,7 @@ function openPersonEditor(person, row) {
     "Turning publishing off takes every entity of theirs out of Home Assistant, including the ones standing in for values they never set.",
     (fields) => fields.append(
       text("displayName", "Display name", person.displayName ?? "", "shown as the device name"),
-      toggleField("exposed", "Publish attributes to Home Assistant", person.exposed)
+      switchField("exposed", "Publish attributes to Home Assistant", { value: person.exposed })
     ),
     () => {
       editingPerson = person;
@@ -1135,8 +1184,10 @@ function openValueEditor(v, row) {
     row,
     "Default means following the attribute, which is what almost every copy should do.",
     (fields) => fields.append(
-      flagField("exposed", "Published to HA", v.exposed),
-      flagField("writable", "Writable from HA", v.writable)
+      flagField("exposed", "Published to HA", v.exposed,
+        v.attr.exposed === null ? true : v.attr.exposed, "follows the attribute"),
+      flagField("writable", "Writable from HA", v.writable,
+        v.attr.writable === null ? false : v.attr.writable, "follows the attribute")
     ),
     () => {
       editingValue = v;

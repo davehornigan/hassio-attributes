@@ -109,7 +109,22 @@ nav button[aria-current="true"] {
   color: #fff;
 }
 
-main { display: grid; gap: .6rem; max-width: 60rem; }
+/* Two columns: the rows are short and the screen is wide, so one column of
+   them left half the window empty and put the bottom of the list out of
+   reach. Each row keeps its own height — a row with its settings open grows
+   without dragging its neighbour with it. */
+main {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: .6rem;
+  max-width: 78rem;
+}
+
+/* Anything that is not one of the items spans both columns. */
+main > h2.section,
+main > p.empty,
+main > button.add-row { grid-column: 1 / -1; }
 
 .row {
   display: grid;
@@ -208,6 +223,11 @@ menu { display: flex; justify-content: flex-end; gap: .5rem; padding: 1.1rem 0 0
 #toast.bad { background: var(--danger); color: #fff; }
 
 .empty { color: var(--muted); padding: 2rem 0; }
+
+/* One column once two would be too narrow to hold a name and its control. */
+@media (max-width: 62rem) {
+  main { grid-template-columns: 1fr; }
+}
 
 @media (max-width: 34rem) {
   .row { grid-template-columns: 1fr; }
@@ -363,7 +383,9 @@ a.docs img { width: 100%; height: 100%; }
 /* A field's name and its documentation link, on one line. */
 .label-head { display: inline-flex; align-items: center; }
 
-/* A yes-or-no setting: its name on the left, the switch on the right. */
+/* A yes-or-no setting: its name on the left, and on the right either the
+   switch, or — while nobody has decided — what it inherits and a button that
+   offers to decide. */
 .toggle-field {
   display: flex;
   align-items: center;
@@ -372,7 +394,14 @@ a.docs img { width: 100%; height: 100%; }
   font-size: .82rem;
   color: var(--muted);
   padding: .2rem 0;
+  min-height: 2rem;
 }
+.toggle-controls {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+.inherited { font-size: .78rem; }
 
 /* Settings slide out of the row they belong to, instead of covering it. */
 .row.open { border-color: var(--accent); }

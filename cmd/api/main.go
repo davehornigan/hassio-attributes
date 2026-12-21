@@ -28,6 +28,7 @@ import (
 	"github.com/davehornigan/hassio-attributes/graph"
 	"github.com/davehornigan/hassio-attributes/internal/attrs"
 	"github.com/davehornigan/hassio-attributes/internal/ha"
+	"github.com/davehornigan/hassio-attributes/internal/icons"
 	"github.com/davehornigan/hassio-attributes/internal/legacy"
 	mqttpub "github.com/davehornigan/hassio-attributes/internal/mqtt"
 	"github.com/davehornigan/hassio-attributes/internal/web"
@@ -242,6 +243,10 @@ func main() {
 	app.All("/query", adaptor.HTTPHandler(srv))
 	// Playground lives on its own path: the root is reserved for the frontend.
 	app.Get("/playground", adaptor.HTTPHandler(playground.Handler("GraphQL", "/query")))
+
+	// Material Design Icons, out of the binary rather than off a CDN: the
+	// page has to work in a house with no way out to the internet.
+	app.Use("/icons", adaptor.HTTPHandler(icons.Handler()))
 
 	// The page itself, baked into the binary. Registered last so it only
 	// catches what the endpoints above did not.
