@@ -9,11 +9,9 @@ import (
 	"fmt"
 
 	"github.com/davehornigan/hassio-attributes/ent"
-	"github.com/davehornigan/hassio-attributes/ent/attribute"
 	"github.com/davehornigan/hassio-attributes/ent/attributevalue"
 	"github.com/davehornigan/hassio-attributes/internal/attrs"
 	"github.com/davehornigan/hassio-attributes/internal/helpers"
-	"github.com/google/uuid"
 )
 
 // CreateAttribute is the resolver for the createAttribute field.
@@ -146,22 +144,6 @@ func (r *mutationResolver) UpdateAttributeValue(ctx context.Context, id string, 
 		update = update.ClearJSONValue()
 	}
 	return update.Save(ctx)
-}
-
-// canFollowTheDefault refuses to take a value away when there is nothing to
-// fall back to. The entity would stay in Home Assistant with nothing to
-// show, which reads as a broken sensor rather than as a choice somebody made.
-func (r *mutationResolver) canFollowTheDefault(ctx context.Context, id uuid.UUID) error {
-	a, err := r.Client.Attribute.Query().
-		Where(attribute.HasValuesWith(attributevalue.ID(id))).
-		Only(ctx)
-	if err != nil {
-		return err
-	}
-	if len(a.DefaultValue) == 0 {
-		return fmt.Errorf("%s has no default to fall back to", a.Name)
-	}
-	return nil
 }
 
 // AdjustNumberAttribute is the resolver for the adjustNumberAttribute field.

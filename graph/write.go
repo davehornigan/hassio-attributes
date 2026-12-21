@@ -88,6 +88,22 @@ func (r *mutationResolver) noValue(ctx context.Context, tx *ent.Tx, userID, attr
 	return fmt.Errorf("%s was not given %q; assignAttribute does that", r.personName(ctx, userID), attributeName)
 }
 
+// canFollowTheDefault refuses to take a value away when there is nothing to
+// fall back to. The entity would stay in Home Assistant with nothing to
+// show, which reads as a broken sensor rather than as a choice somebody made.
+func (r *mutationResolver) canFollowTheDefault(ctx context.Context, id uuid.UUID) error {
+	a, err := r.Client.Attribute.Query().
+		Where(attribute.HasValuesWith(attributevalue.ID(id))).
+		Only(ctx)
+	if err != nil {
+		return err
+	}
+	if len(a.DefaultValue) == 0 {
+		return fmt.Errorf("%s has no default to fall back to", a.Name)
+	}
+	return nil
+}
+
 // copyValue keeps the neighbouring keys: a write must not drop whatever sits
 // beside the value it replaces.
 func copyValue(current map[string]interface{}) map[string]interface{} {
