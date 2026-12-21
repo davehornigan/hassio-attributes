@@ -88,7 +88,7 @@ let attributes = [];
 let values = [];
 let deviceClasses = [];
 let stateClasses = [];
-let current = null; // null means everybody
+let current = null; // whose values the first screen is showing
 // Which screen: the values people hold, or the attributes themselves.
 let view = "values";
 
@@ -166,8 +166,8 @@ function render() {
   // People filter the values; the attributes are the same for everybody.
   document.getElementById("people").hidden = view !== "values";
   // An attribute is created on the screen that lists them.
-  document.getElementById("add").hidden = view !== "attributes";
 
+  closeDrawers();
   if (view === "values") {
     renderPeople();
     renderValues();
@@ -198,12 +198,25 @@ async function loadVocabularies() {
 function renderPeople() {
   const nav = document.getElementById("people");
   nav.replaceChildren();
-  const total = everybody().reduce((n, id) => n + rowsFor(id).length, 0);
-  const all = button(`Everyone (${total})`, () => { current = null; renderPeople(); renderValues(); });
-  all.setAttribute("aria-current", current === null);
-  nav.append(all);
 
-  for (const p of people) {
+  // One person at a time. Everybody at once was a wall of rows in which the
+  // only way to tell whose a row was was the tag beside its name.
+  //
+  // Somebody holding a value but missing from the users table is here too:
+  // they have entities, and dropping them would leave no way to reach them.
+  const tabs = everybody()
+    .map((id) => people.find((p) => p.externalID === id) ||
+      { externalID: id, displayName: personName(id), exposed: false })
+    .sort((a, b) => {
+      if (!!a.exposed !== !!b.exposed) return a.exposed ? -1 : 1;
+      return (a.displayName || a.slug || "").localeCompare(b.displayName || b.slug || "");
+    });
+
+  if (!tabs.some((p) => p.externalID === current)) {
+    current = tabs.length ? tabs[0].externalID : null;
+  }
+
+  for (const p of tabs) {
     const mine = rowsFor(p.externalID).length;
     const b = button(`${p.displayName || p.slug || p.externalID} (${mine})`, () => {
       current = p.externalID;
@@ -267,7 +280,7 @@ function renderValues() {
   const list = document.getElementById("list");
   list.replaceChildren();
 
-  const rows = (current === null ? everybody() : [current])
+  const rows = (current === null ? [] : [current])
     .flatMap((userID) => rowsFor(userID))
     .sort((a, b) => (a.userID + a.attr.name).localeCompare(b.userID + b.attr.name));
 
@@ -287,6 +300,7 @@ function renderValues() {
 function renderAttributes() {
   const list = document.getElementById("list");
   list.replaceChildren();
+  list.append(button("+ New attribute", openAttributeCreator, "add-row"));
 
   if (!attributes.length) {
     const p = document.createElement("p");
@@ -318,11 +332,13 @@ function renderAttributes() {
     meta.append(textSpan(a.name));
     // Who it reaches, which is the thing a default changes.
     meta.append(textSpan(reach(a, holders)));
-    meta.append(button("settings", () => openAttributeEditor(a), "link"));
-    meta.append(button("give to…", () => openGive(a), "link"));
-    meta.append(button("delete attribute", () => deleteAttribute(a), "link danger"));
+    const actions = document.createElement("div");
+    actions.className = "row-actions";
+    actions.append(button("settings", () => openAttributeEditor(a, row), "link"));
+    actions.append(button("give to…", () => openGive(a), "link"));
+    actions.append(button("delete attribute", () => deleteAttribute(a), "link danger"));
 
-    left.append(name, meta);
+    left.append(name, meta, actions);
 
     const right = document.createElement("div");
     right.className = "control";
@@ -348,7 +364,14 @@ function renderPeopleScreen() {
     return;
   }
 
-  for (const person of people) {
+  // Published first: those are the people whose entities exist, and the ones
+  // somebody came here to look at. Alphabetical within each half.
+  const ordered = [...people].sort((a, b) => {
+    if (!!a.exposed !== !!b.exposed) return a.exposed ? -1 : 1;
+    return (a.displayName || a.slug || "").localeCompare(b.displayName || b.slug || "");
+  });
+
+  for (const person of ordered) {
     const rows = rowsFor(person.externalID);
     const row = document.createElement("div");
     row.className = "row";
@@ -369,8 +392,10 @@ function renderPeopleScreen() {
         ? `${rows.length} ${rows.length === 1 ? "entity" : "entities"} in Home Assistant`
         : `nothing published (${rows.length} would be)`
     ));
-    meta.append(button("settings", () => openPersonEditor(person), "link"));
-    left.append(name, meta);
+    const actions = document.createElement("div");
+    actions.className = "row-actions";
+    actions.append(button("settings", () => openPersonEditor(person, row), "link"));
+    left.append(name, meta, actions);
 
     const right = document.createElement("div");
     right.className = "control";
@@ -408,16 +433,17 @@ function renderRow(v) {
 
   const meta = document.createElement("div");
   meta.className = "meta";
-  if (current === null) meta.append(tag(personName(v.userID)));
   meta.append(tag(a.valueType));
   if (!v.effectiveExposed) meta.append(tag("hidden"));
   if (v.effectiveWritable) meta.append(tag("writable"));
   if (v.own && (v.exposed !== null || v.writable !== null)) meta.append(tag("own rules"));
   meta.append(textSpan(a.name));
 
+  const actions = document.createElement("div");
+  actions.className = "row-actions";
   if (v.own) {
-    meta.append(button("this person", () => openValueEditor(v), "link"));
-    meta.append(button("delete value", () => deleteValue(v), "link"));
+    actions.append(button("this person", () => openValueEditor(v, row), "link"));
+    actions.append(button("delete value", () => deleteValue(v), "link danger"));
   } else {
     // Nothing of their own to edit or delete yet. Saving the control beside
     // this row is what gives them a value, and these buttons with it.
@@ -427,6 +453,7 @@ function renderRow(v) {
   }
 
   left.append(name, meta);
+  if (actions.childElementCount) left.append(actions);
   row.append(left, control(v));
   return row;
 }
@@ -854,6 +881,30 @@ function defaultField(valueType, value) {
   return text("defaultValue", "Default value", has ? String(value) : "", placeholder);
 }
 
+// A plain yes or no gets the switch it deserves. The three-state fields next
+// to it stay dropdowns because "default" is a third answer, but a person is
+// either published or not.
+function toggleField(name, label, checked) {
+  const field = document.createElement("div");
+  field.className = "toggle-field";
+
+  const caption = document.createElement("span");
+  caption.textContent = label;
+
+  const sw = document.createElement("label");
+  sw.className = "switch";
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.name = name;
+  input.checked = !!checked;
+  const slider = document.createElement("span");
+  slider.className = "slider";
+  sw.append(input, slider);
+
+  field.append(caption, sw);
+  return field;
+}
+
 // Three states, not two: unset means nobody said, and such a row follows
 // whatever the level above it says. Flattening that to a checkbox would write
 // a decision nobody made.
@@ -948,21 +999,39 @@ let editingPerson = null;
 let giving = null;
 
 // The description, shared by everybody holding it.
-function openAttributeEditor(a) {
-  editingAttribute = a;
+// Making one is still a dialog: there is no row to slide out of yet.
+function openAttributeCreator() {
+  editingAttribute = null;
   const fields = document.getElementById("editor-fields");
   fields.replaceChildren();
-  document.getElementById("editor-title").textContent = a ? a.name : "New attribute";
+  document.getElementById("editor-title").textContent = "New attribute";
+  fillAttributeFields(fields, null);
+  document.getElementById("editor").showModal();
+}
 
-  const holders = a ? values.filter((v) => v.attribute.id === a.id).length : 0;
-  const note = document.createElement("p");
-  note.className = "meta wide";
-  note.textContent = a
-    ? holders
+// Changing one slides out of its row.
+function openAttributeEditor(a, row) {
+  const holders = values.filter((v) => v.attribute.id === a.id).length;
+  openDrawer(
+    row,
+    holders
       ? `Held by ${holders} ${holders === 1 ? "person" : "people"}: a change here reaches all of them.`
-      : "Nobody has this attribute yet."
-    : "The attribute itself. Pick who gets it at the bottom.";
-  fields.append(note);
+      : "Nobody has this attribute yet.",
+    (fields) => fillAttributeFields(fields, a),
+    () => {
+      editingAttribute = a;
+      return saveAttribute("drawer-fields");
+    }
+  );
+}
+
+function fillAttributeFields(fields, a) {
+  if (!a) {
+    const note = document.createElement("p");
+    note.className = "meta wide";
+    note.textContent = "The attribute itself. Pick who gets it at the bottom.";
+    fields.append(note);
+  }
 
   if (!a) {
     fields.append(
@@ -1016,37 +1085,30 @@ function openAttributeEditor(a) {
     });
   }
 
-  document.getElementById("editor").showModal();
 }
 
 // One person's own settings. The switch here is above everything else: off,
 // none of their entities exist, whatever their attributes say.
-function openPersonEditor(person) {
-  editingPerson = person;
-  const fields = document.getElementById("person-fields");
-  fields.replaceChildren();
-  document.getElementById("person-title").textContent =
-    person.displayName || person.slug || person.externalID;
-
-  const note = document.createElement("p");
-  note.className = "meta wide";
-  note.textContent =
-    "Turning publishing off takes every entity of theirs out of Home Assistant, including the ones standing in for values they never set.";
-  fields.append(note);
-  fields.append(
-    text("displayName", "Display name", person.displayName ?? "", "shown as the device name"),
-    select("exposed", "Publish attributes to Home Assistant",
-      [["true", "yes"], ["false", "no"]], String(!!person.exposed))
+function openPersonEditor(person, row) {
+  openDrawer(
+    row,
+    "Turning publishing off takes every entity of theirs out of Home Assistant, including the ones standing in for values they never set.",
+    (fields) => fields.append(
+      text("displayName", "Display name", person.displayName ?? "", "shown as the device name"),
+      toggleField("exposed", "Publish attributes to Home Assistant", person.exposed)
+    ),
+    () => {
+      editingPerson = person;
+      return savePerson("drawer-fields");
+    }
   );
-
-  document.getElementById("person-editor").showModal();
 }
 
-async function savePerson() {
+async function savePerson(rootID = "person-fields") {
   const person = editingPerson;
   if (!person) return;
-  const form = readFields("person-fields");
-  const exposed = form.exposed === true || form.exposed === "true";
+  const form = readFields(rootID);
+  const exposed = form.exposed === true;
   try {
     await gql(
       `mutation($id: ID!, $input: UpdateUserInput!) {
@@ -1068,20 +1130,19 @@ async function savePerson() {
 
 // What one person differs on. The value itself has the control in its row,
 // and everything else is the attribute's business.
-function openValueEditor(v) {
-  editingValue = v;
-  const fields = document.getElementById("value-fields");
-  fields.replaceChildren();
-  document.getElementById("value-title").textContent = `${personName(v.userID)} — ${v.attr.name}`;
-
-  const note = document.createElement("p");
-  note.className = "meta wide";
-  note.textContent = "Default means following the attribute, which is what almost every copy should do.";
-  fields.append(note,
-    flagField("exposed", "Published to HA", v.exposed),
-    flagField("writable", "Writable from HA", v.writable));
-
-  document.getElementById("value-editor").showModal();
+function openValueEditor(v, row) {
+  openDrawer(
+    row,
+    "Default means following the attribute, which is what almost every copy should do.",
+    (fields) => fields.append(
+      flagField("exposed", "Published to HA", v.exposed),
+      flagField("writable", "Writable from HA", v.writable)
+    ),
+    () => {
+      editingValue = v;
+      return saveValueRules("drawer-fields");
+    }
+  );
 }
 
 function openGive(a) {
@@ -1097,14 +1158,70 @@ function openGive(a) {
   document.getElementById("give").showModal();
 }
 
+// Settings slide out of the row they belong to. A dialog covers the thing
+// being changed and says nothing about where it sits; a drawer leaves the
+// row, its tags and its neighbours in view the whole time.
+//
+// Only one is open at a time, so the fields inside can carry a fixed id and
+// the save functions can read them the way they read a dialog's.
+function closeDrawers() {
+  for (const open of document.querySelectorAll(".drawer")) {
+    open.closest(".row")?.classList.remove("open");
+    open.remove();
+  }
+}
+
+function openDrawer(row, note, fill, onSave) {
+  const alreadyHere = row.querySelector(".drawer");
+  closeDrawers();
+  if (alreadyHere) return; // pressing settings again puts it away
+
+  const panel = document.createElement("div");
+  panel.className = "drawer";
+
+  const fields = document.createElement("div");
+  fields.className = "grid";
+  fields.id = "drawer-fields";
+  if (note) {
+    const p = document.createElement("p");
+    p.className = "meta wide";
+    p.textContent = note;
+    fields.append(p);
+  }
+  fill(fields);
+
+  const menu = document.createElement("div");
+  menu.className = "drawer-menu";
+  menu.append(
+    button("Cancel", () => closeDrawers(), "ghost"),
+    // The fields are read inside onSave, so the drawer has to still be
+    // standing when it runs: closing first saved nothing and said "Saved".
+    button("Save", async () => {
+      await onSave();
+      closeDrawers();
+    })
+  );
+
+  panel.append(fields, menu);
+  row.append(panel);
+  row.classList.add("open");
+  panel.querySelector("input, select")?.focus();
+}
+
 function readFields(rootID) {
   const out = {};
   for (const el of document.querySelectorAll(`#${rootID} input, #${rootID} select`)) {
     if (el.name === "person") continue; // read separately, several at a time
+    if (el.type === "checkbox") {
+      // A switch says yes or no by being on or off; its value attribute is
+      // the string "on" either way.
+      out[el.name] = el.checked;
+      continue;
+    }
     const raw = el.value.trim();
     if (el.type === "number") {
       out[el.name] = raw === "" ? null : Number(raw);
-    } else if ((el.name === "exposed" || el.name === "writable") && rootID !== "person-fields") {
+    } else if (el.name === "exposed" || el.name === "writable") {
       out[el.name] = raw === "" ? null : raw === "true";
     } else {
       out[el.name] = raw;
@@ -1120,8 +1237,8 @@ function cleared(key) {
   return `clear${key[0].toUpperCase()}${key.slice(1)}`;
 }
 
-async function saveAttribute() {
-  const form = readFields("editor-fields");
+async function saveAttribute(rootID = "editor-fields") {
+  const form = readFields(rootID);
   const type = editingAttribute ? editingAttribute.valueType : form.valueType;
   const defaultValue = form.defaultValue === "" ? null : typedValue(type, form.defaultValue);
   const settings = {};
@@ -1154,7 +1271,7 @@ async function saveAttribute() {
       toast("Saved for everybody holding it");
     } else {
       if (!form.name) { toast("An attribute needs a name", true); return; }
-      const userIDs = pickedPeople(document.getElementById("editor-fields"));
+      const userIDs = pickedPeople(document.getElementById(rootID));
       const created = await gql(
         `mutation($input: CreateAttributeInput!, $default: Any) {
            createAttribute(input: $input, defaultValue: $default) { id }
@@ -1190,10 +1307,10 @@ async function saveAttribute() {
   }
 }
 
-async function saveValueRules() {
+async function saveValueRules(rootID = "value-fields") {
   const v = editingValue;
   if (!v) return;
-  const form = readFields("value-fields");
+  const form = readFields(rootID);
   const input = {};
   for (const key of ["exposed", "writable"]) {
     if (form[key] === null) input[cleared(key)] = true;
@@ -1256,7 +1373,6 @@ function typedValue(type, raw) {
 
 // ---- wiring ----------------------------------------------------------------
 
-document.getElementById("add").addEventListener("click", () => openAttributeEditor(null));
 
 document.getElementById("view-values").addEventListener("click", () => {
   view = "values";
@@ -1273,19 +1389,9 @@ document.getElementById("view-people").addEventListener("click", () => {
   render();
 });
 
-document.getElementById("person-editor").addEventListener("close", (e) => {
-  if (e.target.returnValue === "save") savePerson();
-  editingPerson = null;
-});
-
 document.getElementById("editor").addEventListener("close", (e) => {
   if (e.target.returnValue === "save") saveAttribute();
   editingAttribute = null;
-});
-
-document.getElementById("value-editor").addEventListener("close", (e) => {
-  if (e.target.returnValue === "save") saveValueRules();
-  editingValue = null;
 });
 
 document.getElementById("give").addEventListener("close", (e) => {
