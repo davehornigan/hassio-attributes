@@ -31,12 +31,6 @@ type Mutation {
     """
     unassignAttribute(id: ID!): AttributeValue!
     """
-    Copies one person's value of an attribute to other people, flags and all.
-    The id is the value's, not the attribute's: it is this copy that is being
-    handed on.
-    """
-    copyAttributeToUsers(id: ID!, userIDs: [String!]!): [AttributeValue!]!
-    """
     Changes what one person differs on: whether their copy is published and
     whether Home Assistant may write to it. Null on either means "follow the
     attribute", which is the normal state.

@@ -20,24 +20,59 @@ const MUTATOR = {
 
 const TYPES = ["bool", "number", "string", "time", "date", "datetime", "json"];
 
-// Which device classes make sense for which type. Home Assistant rejects an
-// entity whose class does not fit its platform, and the platform follows from
-// the type — so the ones that fit are offered first and the rest stay
-// reachable underneath.
-const SUGGESTED_CLASSES = {
-  bool: ["battery_charging", "cold", "connectivity", "door", "garage_door",
-    "gas", "heat", "light", "lock", "moisture", "motion", "moving",
-    "occupancy", "opening", "plug", "presence", "problem", "running",
-    "safety", "smoke", "sound", "tamper", "update", "vibration", "window",
-    "outlet", "switch"],
-  number: ["battery", "current", "data_size", "distance", "duration", "energy",
-    "frequency", "humidity", "illuminance", "monetary", "power", "pressure",
-    "signal_strength", "speed", "temperature", "voltage", "volume", "weight"],
+// Which device classes a type can actually carry.
+//
+// The type decides the Home Assistant platform — a bool is a binary_sensor,
+// or a switch when writable; a number is a sensor or a number; a time is a
+// sensor or a time — and each platform accepts its own vocabulary. A class
+// from the wrong one is not ignored: Home Assistant refuses the entity, and
+// the only sign is an entity that never appears. So only the fitting classes
+// are offered at all.
+const BINARY_CLASSES = [
+  "battery", "battery_charging", "carbon_monoxide", "cold", "connectivity",
+  "door", "garage_door", "gas", "heat", "light", "lock", "moisture", "motion",
+  "moving", "occupancy", "opening", "plug", "power", "presence", "problem",
+  "running", "safety", "smoke", "sound", "tamper", "update", "vibration",
+  "window",
+  // A writable bool is a switch, and these two are its own.
+  "outlet", "switch",
+];
+
+const NUMERIC_CLASSES = [
+  "apparent_power", "aqi", "area", "atmospheric_pressure", "battery",
+  "blood_glucose_concentration", "carbon_dioxide", "carbon_monoxide",
+  "conductivity", "current", "data_rate", "data_size", "distance", "duration",
+  "energy", "energy_distance", "energy_storage", "frequency", "gas",
+  "humidity", "illuminance", "irradiance", "moisture", "monetary",
+  "nitrogen_dioxide", "nitrogen_monoxide", "nitrous_oxide", "ozone", "ph",
+  "pm1", "pm10", "pm25", "power", "power_factor", "precipitation",
+  "precipitation_intensity", "pressure", "reactive_energy", "reactive_power",
+  "signal_strength", "sound_pressure", "speed", "sulphur_dioxide",
+  "temperature", "volatile_organic_compounds",
+  "volatile_organic_compounds_parts", "voltage", "volume", "volume_flow_rate",
+  "volume_storage", "water", "weight", "wind_direction", "wind_speed",
+];
+
+const CLASSES_FOR_TYPE = {
+  bool: BINARY_CLASSES,
+  number: NUMERIC_CLASSES,
+  // A read-only string is a sensor, where enum is the one class that fits;
+  // a writable one is a text entity, which has no device class at all.
   string: ["enum"],
+  // These publish a moment, and a moment renders as local time only under
+  // timestamp. The server already sets it when the field is left empty.
   time: ["timestamp"],
   date: ["date"],
   datetime: ["timestamp"],
+  // An object goes out as a plain sensor with a placeholder state.
   json: [],
+};
+
+// Why a type has nothing to offer, in the words of the thing doing the
+// refusing — "none available" on its own reads like a bug.
+const NO_CLASS_BECAUSE = {
+  string: "A string is published as plain text, and only an enum sensor takes a class.",
+  json: "An object is published as a plain sensor, which takes no device class.",
 };
 
 let people = [];
@@ -195,7 +230,7 @@ function renderUnassigned(list) {
     meta.className = "meta";
     meta.append(tag(a.valueType), textSpan(a.name));
     meta.append(button("settings", () => openAttributeEditor(a), "link"));
-    meta.append(button("delete", () => removeAttribute(a), "link"));
+    meta.append(button("delete attribute", () => deleteAttribute(a), "link danger"));
     left.append(name, meta);
     const right = document.createElement("div");
     right.className = "control";
@@ -227,8 +262,11 @@ function renderRow(v) {
 
   meta.append(button("settings", () => openAttributeEditor(a), "link"));
   meta.append(button("this person", () => openValueEditor(v), "link"));
-  meta.append(button("copy", () => openCopier(v), "link"));
-  meta.append(button("remove", () => unassign(v), "link"));
+  // Two deletions, named after what they delete. One ends this person's
+  // entity; the other ends the attribute for everybody. A single "remove"
+  // covering both would be read as whichever one the reader had in mind.
+  meta.append(button("delete value", () => deleteValue(v), "link"));
+  meta.append(button("delete attribute", () => deleteAttribute(a), "link danger"));
 
   left.append(name, meta);
   row.append(left, control(v));
@@ -444,25 +482,30 @@ function fromInput(v, raw) {
   return new Date(raw).toISOString();
 }
 
-async function unassign(v) {
-  const label = `${personName(v.userID)} — ${v.attr.displayName || titleCase(v.attr.name)}`;
-  if (!confirm(`Take "${label}" away?\n\nThe entity disappears from Home Assistant and this person's value is lost. The attribute itself stays.`)) return;
+// One person's value. The attribute, and everybody else's value of it, stay.
+async function deleteValue(v) {
+  const who = personName(v.userID);
+  const what = v.attr.displayName || titleCase(v.attr.name);
+  if (!confirm(`Delete ${who}'s value of "${what}"?\n\nTheir entity disappears from Home Assistant. The attribute stays, and so does everybody else's value of it.`)) return;
   try {
     await gql(`mutation($id: ID!) { unassignAttribute(id: $id) { id } }`, { id: v.id });
-    toast("Taken away");
+    toast(`Deleted ${who}'s value`);
     await load();
   } catch (e) {
     toast(e.message, true);
   }
 }
 
-async function removeAttribute(a) {
+// The attribute itself, and with it every value anybody holds of it.
+async function deleteAttribute(a) {
   const holders = values.filter((v) => v.attribute.id === a.id).length;
-  const also = holders ? `\n\n${holders} ${holders === 1 ? "person has" : "people have"} it; their values go too.` : "";
-  if (!confirm(`Delete the attribute "${a.name}"?${also}\n\nThis cannot be undone.`)) return;
+  const also = holders
+    ? `\n\n${holders} ${holders === 1 ? "person holds" : "people hold"} it, and ${holders === 1 ? "that value goes" : "those values go"} too.`
+    : "";
+  if (!confirm(`Delete the attribute "${a.name}" itself?${also}\n\nThis cannot be undone.`)) return;
   try {
     await gql(`mutation($id: ID!) { deleteAttribute(id: $id) { id } }`, { id: a.id });
-    toast("Deleted");
+    toast(`Deleted ${a.name}`);
     await load();
   } catch (e) {
     toast(e.message, true);
@@ -523,17 +566,36 @@ function select(name, label, options, value = "") {
   return l;
 }
 
-// The two Home Assistant vocabularies, with the ones that fit this type
-// first. Picking one that does not fit is how an entity ends up rejected
-// without a word anywhere.
+// The device classes this type can carry, and nothing else.
 function deviceClassField(valueType, value) {
-  const fits = new Set(SUGGESTED_CLASSES[valueType] || []);
-  const suggested = deviceClasses.filter((c) => fits.has(c));
-  const rest = deviceClasses.filter((c) => !fits.has(c));
-  const options = [["", "none"]];
-  if (suggested.length) options.push({ label: `Fits a ${valueType}`, options: suggested.map((c) => [c, c]) });
-  if (rest.length) options.push({ label: "Everything else", options: rest.map((c) => [c, c]) });
-  return select("deviceClass", "device_class", options, value ?? "");
+  const wrap = document.createElement("div");
+  wrap.dataset.field = "deviceClass";
+
+  // Crossed with the schema's own enum: a class this server does not know
+  // would be refused on save, which is a worse way to find out.
+  const known = new Set(deviceClasses);
+  const fits = (CLASSES_FOR_TYPE[valueType] || []).filter((c) => known.has(c));
+  const options = [["", "none"], ...fits.map((c) => [c, c])];
+
+  // Something already set that does not belong to this type — an older row,
+  // or a class set through the API. Kept so that opening the editor and
+  // saving does not quietly throw it away.
+  if (value && !fits.includes(value)) {
+    options.push({ label: `Does not fit a ${valueType}`, options: [[value, value]] });
+  }
+
+  const field = select("deviceClass", "device_class", options, value ?? "");
+  wrap.append(field);
+
+  if (!fits.length) {
+    const why = document.createElement("p");
+    why.className = "meta";
+    why.textContent = NO_CLASS_BECAUSE[valueType] ||
+      `A ${valueType} attribute takes no device class.`;
+    wrap.append(why);
+    if (!value) field.querySelector("select").disabled = true;
+  }
+  return wrap;
 }
 
 function stateClassField(value) {
@@ -668,7 +730,6 @@ function iconField(value) {
 
 let editingAttribute = null;
 let editingValue = null;
-let copying = null;
 let giving = null;
 
 // The description, shared by everybody holding it.
@@ -710,11 +771,6 @@ function openAttributeEditor(a) {
   );
   fields.append(iconField(a?.icon));
 
-  // Deleting is only on offer for one that exists, and it is the only way to
-  // reach an attribute somebody still holds: taking it away person by person
-  // first would be the alternative.
-  document.getElementById("editor-delete").hidden = !a;
-
   if (!a) {
     fields.append(
       text("value", "Starting value", "", "21:00:00"),
@@ -727,8 +783,8 @@ function openAttributeEditor(a) {
   const typePicker = fields.querySelector('select[name="valueType"]');
   if (typePicker) {
     typePicker.addEventListener("change", () => {
-      const old = fields.querySelector('select[name="deviceClass"]').closest("label");
-      old.replaceWith(deviceClassField(typePicker.value, ""));
+      fields.querySelector('[data-field="deviceClass"]')
+        .replaceWith(deviceClassField(typePicker.value, ""));
     });
   }
 
@@ -751,22 +807,6 @@ function openValueEditor(v) {
     flagField("writable", "Writable from HA", v.writable));
 
   document.getElementById("value-editor").showModal();
-}
-
-function openCopier(v) {
-  copying = v;
-  document.getElementById("copier-title").textContent =
-    `Copy ${v.attr.displayName || titleCase(v.attr.name)}`;
-  const body = document.getElementById("copier-fields");
-  body.replaceChildren();
-
-  const note = document.createElement("p");
-  note.className = "meta wide";
-  note.textContent = `From ${personName(v.userID)}, with the value it holds right now.`;
-  const taken = values.filter((x) => x.attribute.id === v.attribute.id).map((x) => x.userID);
-  body.append(note, peoplePicker("Copy to", [], taken));
-
-  document.getElementById("copier").showModal();
 }
 
 function openGive(a) {
@@ -884,25 +924,6 @@ async function saveValueRules() {
   }
 }
 
-async function copyToPeople() {
-  const v = copying;
-  if (!v) return;
-  const userIDs = pickedPeople(document.getElementById("copier-fields"));
-  if (!userIDs.length) { toast("Pick at least one person", true); return; }
-  try {
-    const data = await gql(
-      `mutation($id: ID!, $userIDs: [String!]!) {
-         copyAttributeToUsers(id: $id, userIDs: $userIDs) { userID }
-       }`,
-      { id: v.id, userIDs }
-    );
-    toast(`Copied to ${data.copyAttributeToUsers.map((x) => personName(x.userID)).join(", ")}`);
-    await load();
-  } catch (e) {
-    toast(e.message, true);
-  }
-}
-
 async function giveToPeople() {
   const a = giving;
   if (!a) return;
@@ -940,18 +961,12 @@ document.getElementById("add").addEventListener("click", () => openAttributeEdit
 
 document.getElementById("editor").addEventListener("close", (e) => {
   if (e.target.returnValue === "save") saveAttribute();
-  else if (e.target.returnValue === "delete" && editingAttribute) removeAttribute(editingAttribute);
   editingAttribute = null;
 });
 
 document.getElementById("value-editor").addEventListener("close", (e) => {
   if (e.target.returnValue === "save") saveValueRules();
   editingValue = null;
-});
-
-document.getElementById("copier").addEventListener("close", (e) => {
-  if (e.target.returnValue === "copy") copyToPeople();
-  copying = null;
 });
 
 document.getElementById("give").addEventListener("close", (e) => {

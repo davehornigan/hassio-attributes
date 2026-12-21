@@ -91,39 +91,6 @@ func (r *mutationResolver) UnassignAttribute(ctx context.Context, id string) (*e
 	return removed, nil
 }
 
-// CopyAttributeToUsers is the resolver for the copyAttributeToUsers field.
-func (r *mutationResolver) CopyAttributeToUsers(ctx context.Context, id string, userIDs []string) ([]*ent.AttributeValue, error) {
-	uid, err := helpers.UUIDFromString(id)
-	if err != nil {
-		return nil, err
-	}
-	source, err := r.Client.AttributeValue.Query().Where(attributevalue.ID(*uid)).WithAttribute().Only(ctx)
-	if err != nil {
-		return nil, err
-	}
-	a, err := source.Edges.AttributeOrErr()
-	if err != nil {
-		return nil, err
-	}
-
-	return r.createForUsers(ctx, a, userIDs, func(c *ent.AttributeValueClient, userID string) *ent.AttributeValueCreate {
-		create := c.Create().
-			SetUserID(userID).
-			SetAttributeID(a.ID).
-			SetJSONValue(source.JSONValue)
-		// The overrides travel too: a copy of a hidden value is hidden.
-		// A source that never overrode anything produces a copy that
-		// follows the attribute, which is the normal state.
-		if source.Exposed != nil {
-			create = create.SetExposed(*source.Exposed)
-		}
-		if source.Writable != nil {
-			create = create.SetWritable(*source.Writable)
-		}
-		return create
-	})
-}
-
 // UpdateAttributeValue is the resolver for the updateAttributeValue field.
 func (r *mutationResolver) UpdateAttributeValue(ctx context.Context, id string, input ent.UpdateAttributeValueInput) (*ent.AttributeValue, error) {
 	uid, err := helpers.UUIDFromString(id)
