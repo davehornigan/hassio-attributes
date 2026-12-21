@@ -221,8 +221,9 @@ func distinct(ids []string) []string {
 // said "not published" about an attribute that is, and nothing in the answer
 // showed it had guessed.
 type attributeCache struct {
-	mu   sync.Mutex
-	byID map[uuid.UUID]*ent.Attribute
+	mu     sync.Mutex
+	byID   map[uuid.UUID]*ent.Attribute
+	people map[string]*ent.User
 }
 
 type attributeCacheKey struct{}
@@ -232,8 +233,37 @@ type attributeCacheKey struct{}
 // once rather than once per person.
 func WithAttributeCache(ctx context.Context) context.Context {
 	return context.WithValue(ctx, attributeCacheKey{}, &attributeCache{
-		byID: map[uuid.UUID]*ent.Attribute{},
+		byID:   map[uuid.UUID]*ent.Attribute{},
+		people: map[string]*ent.User{},
 	})
+}
+
+// personOf reads the person a value belongs to, for the switch deciding
+// whether anything of theirs is published at all. Missing is an answer in
+// itself: somebody with no row in users has not been synced, and undecided
+// means not published.
+func (r *attributeValueResolver) personOf(ctx context.Context, v *ent.AttributeValue) (*ent.User, error) {
+	cache, _ := ctx.Value(attributeCacheKey{}).(*attributeCache)
+	if cache != nil {
+		cache.mu.Lock()
+		hit, ok := cache.people[v.UserID]
+		cache.mu.Unlock()
+		if ok {
+			return hit, nil
+		}
+	}
+	u, err := r.Client.User.Query().Where(user.ExternalID(v.UserID)).Only(ctx)
+	if ent.IsNotFound(err) {
+		u = nil
+	} else if err != nil {
+		return nil, err
+	}
+	if cache != nil {
+		cache.mu.Lock()
+		cache.people[v.UserID] = u
+		cache.mu.Unlock()
+	}
+	return u, nil
 }
 
 // attributeOf reads the description a value belongs to, whole.

@@ -1,6 +1,10 @@
 package legacy
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/davehornigan/hassio-attributes/ent"
+)
 
 func flag(v bool) *bool { return &v }
 
@@ -118,5 +122,29 @@ func TestLimitsComeFromWhoeverSetThem(t *testing.T) {
 	only := []row{{valueMax: &zero}}
 	if got := firstFloat(only, func(r row) *float64 { return r.valueMax }); got == nil || *got != 0 {
 		t.Fatalf("expected a kept zero, got %v", got)
+	}
+}
+
+// The per-person publishing switch is off by default, which is right for
+// somebody Home Assistant syncs tomorrow and wrong for everybody whose
+// entities exist today. The administrator is the exception: an account
+// rather than a member of the household.
+func TestOnlyTheAdministratorStaysUnpublishedAfterMigrating(t *testing.T) {
+	for _, c := range []struct {
+		name, slug, display string
+		admin               bool
+	}{
+		{"the administrator, by slug", "admin", "Administrator", true},
+		{"the administrator, by name", "", "admin", true},
+		{"spelled with capitals", "Admin", "", true},
+		{"somebody in the household", "dave", "Dave Hornigan", false},
+		{"a name that merely contains it", "admin-assistant", "Admin Assistant", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			u := &ent.User{Slug: c.slug, DisplayName: c.display}
+			if got := isAdministrator(u); got != c.admin {
+				t.Fatalf("expected administrator=%v, got %v", c.admin, got)
+			}
+		})
 	}
 }

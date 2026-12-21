@@ -35,7 +35,11 @@ type Publisher struct {
 	topics topics
 	names  map[string]string
 	slugs  map[string]string
-	log    *logrus.Entry
+	// publishes says, per person, whether anything of theirs goes to Home
+	// Assistant. Off for anybody not in the users table: they have not been
+	// synced, and undecided means off.
+	publishes map[string]bool
+	log       *logrus.Entry
 
 	cm *autopaho.ConnectionManager
 
@@ -72,6 +76,7 @@ func New(db *ent.Client, raw *sql.DB, dsn string, cfg config.MqttConfig, log *lo
 		cfg:          cfg,
 		topics:       topics{discoveryPrefix: cfg.DiscoveryPrefix, prefix: cfg.TopicPrefix},
 		names:        map[string]string{},
+		publishes:    map[string]bool{},
 		log:          log,
 		commandIndex: map[string]commandTarget{},
 		live:         map[string]bool{},
@@ -207,7 +212,7 @@ func (p *Publisher) Reconcile(ctx context.Context) error {
 			}
 			published++
 			h := held{user: userID, a: a, v: v}
-			if !attrs.Exposed(h.v, h.a) {
+			if !p.publishesTo(userID) || !attrs.Exposed(h.v, h.a) {
 				if err := p.retractKey(ctx, userID, a.Name); err != nil {
 					p.log.WithError(err).WithField("attribute", a.Name).
 						Warn("mqtt: retract failed")
@@ -248,13 +253,74 @@ func (p *Publisher) wasLive(userID, attrName string) bool {
 	return !p.swept || p.live[topicKey(userID, attrName)]
 }
 
+// publishesTo says whether this person is published at all. Read from the
+// users table on every reconcile, and refreshed when their row changes.
+func (p *Publisher) publishesTo(userID string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.publishes[userID]
+}
+
 // mirror puts out what this person now has of this attribute, or takes the
-// entity away when the attribute is not published to them.
+// entity away when it is not published to them — because they are not
+// published at all, or because this attribute is not.
 func (p *Publisher) mirror(ctx context.Context, h held) error {
-	if !attrs.Exposed(h.v, h.a) {
+	if !p.publishesTo(h.userID()) || !attrs.Exposed(h.v, h.a) {
 		return p.retractKey(ctx, h.userID(), h.name())
 	}
 	return p.PublishValue(ctx, h)
+}
+
+// SyncUser republishes everything this person has, or takes all of it away.
+//
+// Turning the switch off is what makes this more than a loop: every entity
+// of theirs has to leave Home Assistant, including the ones standing in for
+// values they never set, and nothing in the attributes themselves changed to
+// say so.
+func (p *Publisher) SyncUser(ctx context.Context, userID string) error {
+	p.refreshNames(ctx)
+
+	definitions, err := p.db.Attribute.Query().All(ctx)
+	if err != nil {
+		return err
+	}
+	values, err := p.db.AttributeValue.Query().
+		Where(attributevalue.UserID(userID)).
+		All(ctx)
+	if err != nil {
+		return err
+	}
+	own := make(map[uuid.UUID]*ent.AttributeValue, len(values))
+	for _, v := range values {
+		own[v.AttributeID] = v
+	}
+
+	published := p.publishesTo(userID)
+	for _, a := range definitions {
+		v := own[a.ID]
+		if v == nil && !hasDefault(a) {
+			continue
+		}
+		if !published {
+			// Nothing of theirs stays behind: an entity left in Home
+			// Assistant would keep its last state forever, looking live.
+			if !p.wasLive(userID, a.Name) {
+				continue
+			}
+			if err := p.retractKey(ctx, userID, a.Name); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := p.mirror(ctx, held{user: userID, a: a, v: v}); err != nil {
+			return err
+		}
+	}
+	if !published {
+		p.log.WithField("user", userID).
+			Info("mqtt: person is not published, their entities have been retracted")
+	}
+	return nil
 }
 
 // SyncPair republishes what one person has of one attribute, whatever that
@@ -558,6 +624,7 @@ func (p *Publisher) refreshNames(ctx context.Context) {
 	}
 	names := make(map[string]string, len(users))
 	slugs := make(map[string]string, len(users))
+	publishes := make(map[string]bool, len(users))
 	for _, u := range users {
 		if u.DisplayName != "" {
 			names[u.ExternalID] = u.DisplayName
@@ -565,10 +632,12 @@ func (p *Publisher) refreshNames(ctx context.Context) {
 		if u.Slug != "" {
 			slugs[u.ExternalID] = u.Slug
 		}
+		publishes[u.ExternalID] = u.Exposed
 	}
 	p.mu.Lock()
 	p.names = names
 	p.slugs = slugs
+	p.publishes = publishes
 	p.mu.Unlock()
 }
 

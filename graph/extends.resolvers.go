@@ -37,7 +37,13 @@ func (r *attributeValueResolver) EffectiveExposed(ctx context.Context, obj *ent.
 	if err != nil {
 		return false, err
 	}
-	return attrs.Exposed(obj, a), nil
+	// The person's own switch sits above the attribute's: turned off, none
+	// of their entities exist, however their attributes are set.
+	u, err := r.personOf(ctx, obj)
+	if err != nil {
+		return false, err
+	}
+	return attrs.PublishedTo(u, obj, a), nil
 }
 
 // EffectiveWritable is the resolver for the effectiveWritable field.

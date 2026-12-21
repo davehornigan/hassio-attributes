@@ -164,6 +164,47 @@ func (p *Publisher) AttributeHook() ent.Hook {
 	}, ent.OpCreate|ent.OpUpdate|ent.OpUpdateOne|ent.OpDelete|ent.OpDeleteOne)
 }
 
+// UserHook announces a change to the person themselves. The switch deciding
+// whether anything of theirs is published lives here, and turning it off has
+// to reach Home Assistant: entities left behind would keep their last state
+// and look live forever.
+//
+// A rename matters too — the device name in Home Assistant comes from it —
+// so any change to the row republishes everything of theirs rather than
+// guessing which fields were interesting.
+func (p *Publisher) UserHook() ent.Hook {
+	return hook.On(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			um, ok := m.(*ent.UserMutation)
+			if !ok {
+				return next.Mutate(ctx, m)
+			}
+
+			value, err := next.Mutate(ctx, m)
+			if err != nil || skipped(ctx) {
+				return value, err
+			}
+
+			userID := ""
+			switch u := value.(type) {
+			case *ent.User:
+				userID = u.ExternalID
+			default:
+				if id, exists := um.ExternalID(); exists {
+					userID = id
+				}
+			}
+			if userID == "" {
+				return value, nil
+			}
+			p.async(func(bg context.Context) error {
+				return p.announce(bg, changeEvent{UserID: userID, UserChanged: true})
+			})
+			return value, nil
+		})
+	}, ent.OpCreate|ent.OpUpdate|ent.OpUpdateOne)
+}
+
 func (p *Publisher) async(fn func(context.Context) error) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

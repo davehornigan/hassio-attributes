@@ -111,7 +111,11 @@ func buildDiscovery(h held, deviceName, userSlug string, t topics) (Component, m
 	if a.Unit != "" {
 		cfg["unit_of_measurement"] = a.Unit
 	}
-	if a.DeviceClass != nil {
+	// Set, and not set to nothing: ent spells an enum as a varchar without a
+	// check constraint, so a row written before the vocabulary existed can
+	// still hold "". Home Assistant does not accept that as a device class,
+	// and an entity it refuses never appears.
+	if a.DeviceClass != nil && *a.DeviceClass != "" {
 		cfg["device_class"] = string(*a.DeviceClass)
 	} else if c == ComponentSensor {
 		// Set here rather than per row so a migrated attribute does not
@@ -127,7 +131,7 @@ func buildDiscovery(h held, deviceName, userSlug string, t topics) (Component, m
 	}
 	// state_class is what puts a numeric entity into long-term statistics, so
 	// it only makes sense on a sensor.
-	if a.StateClass != nil && c == ComponentSensor {
+	if a.StateClass != nil && *a.StateClass != "" && c == ComponentSensor {
 		cfg["state_class"] = string(*a.StateClass)
 	}
 

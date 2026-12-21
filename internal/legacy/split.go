@@ -16,6 +16,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/ent/attribute"
@@ -179,12 +180,51 @@ func Split(ctx context.Context, db *sql.DB, client *ent.Client, log *logrus.Entr
 		}
 	}
 
+	published, err := decideExistingPeople(ctx, tx)
+	if err != nil {
+		return err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	log.WithFields(logrus.Fields{"attributes": len(order), "values": values}).
-		Info("legacy: split attributes from the values people hold")
+	log.WithFields(logrus.Fields{
+		"attributes":       len(order),
+		"values":           values,
+		"people_published": published,
+	}).Info("legacy: split attributes from the values people hold")
 	return nil
+}
+
+// decideExistingPeople answers the per-person publishing switch for everybody
+// who was already here, and reports how many were switched on.
+//
+// The switch is off by default, which is right for somebody Home Assistant
+// syncs tomorrow and wrong for everybody whose entities exist today: left
+// off, the migration would retract every dashboard's worth of them. So the
+// people already in the table keep what they had — except the administrator,
+// who is an account rather than a member of the household and whose
+// attributes nobody put on a dashboard.
+func decideExistingPeople(ctx context.Context, tx *ent.Tx) (int, error) {
+	people, err := tx.User.Query().All(ctx)
+	if err != nil {
+		return 0, err
+	}
+	published := 0
+	for _, u := range people {
+		publish := !isAdministrator(u)
+		if err := tx.User.UpdateOneID(u.ID).SetExposed(publish).Exec(ctx); err != nil {
+			return 0, err
+		}
+		if publish {
+			published++
+		}
+	}
+	return published, nil
+}
+
+func isAdministrator(u *ent.User) bool {
+	return strings.EqualFold(u.Slug, "admin") || strings.EqualFold(u.DisplayName, "admin")
 }
 
 func readAll(ctx context.Context, db *sql.DB) ([]row, error) {

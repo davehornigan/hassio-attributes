@@ -127,7 +127,7 @@ function titleCase(name) {
 
 async function load() {
   const data = await gql(`{
-    users(first: 100) { edges { node { id externalID displayName slug } } }
+    users(first: 100) { edges { node { id externalID displayName slug exposed } } }
     attributes(first: 200) {
       edges { node {
         id name displayName valueType icon unit deviceClass stateClass
@@ -156,10 +156,13 @@ async function load() {
 // render draws whichever screen is showing, and hides the parts that belong
 // to the other one.
 function render() {
-  const values_ = document.getElementById("view-values");
-  const attrs_ = document.getElementById("view-attributes");
-  values_.setAttribute("aria-current", view === "values");
-  attrs_.setAttribute("aria-current", view === "attributes");
+  for (const [name, button] of [
+    ["values", "view-values"],
+    ["attributes", "view-attributes"],
+    ["people", "view-people"],
+  ]) {
+    document.getElementById(button).setAttribute("aria-current", view === name);
+  }
   // People filter the values; the attributes are the same for everybody.
   document.getElementById("people").hidden = view !== "values";
   // An attribute is created on the screen that lists them.
@@ -168,8 +171,10 @@ function render() {
   if (view === "values") {
     renderPeople();
     renderValues();
-  } else {
+  } else if (view === "attributes") {
     renderAttributes();
+  } else {
+    renderPeopleScreen();
   }
 }
 
@@ -324,6 +329,52 @@ function renderAttributes() {
     if (a.defaultValue !== null && a.defaultValue !== undefined) {
       right.append(tag(`default ${a.defaultValue}`));
     }
+    row.append(left, right);
+    list.append(row);
+  }
+}
+
+// The people themselves, and the one switch that decides whether anything
+// of theirs reaches Home Assistant at all.
+function renderPeopleScreen() {
+  const list = document.getElementById("list");
+  list.replaceChildren();
+
+  if (!people.length) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = "Nobody here yet. Sync reads them from Home Assistant.";
+    list.append(p);
+    return;
+  }
+
+  for (const person of people) {
+    const rows = rowsFor(person.externalID);
+    const row = document.createElement("div");
+    row.className = "row";
+    if (!person.exposed) row.classList.add("hidden-entity");
+
+    const left = document.createElement("div");
+    const name = document.createElement("div");
+    name.className = "name";
+    name.append(iconImg(person.exposed ? "mdi:account" : "mdi:account-off"),
+      document.createTextNode(person.displayName || person.slug || person.externalID));
+
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    if (person.slug) meta.append(tag(person.slug));
+    meta.append(textSpan(person.externalID));
+    meta.append(textSpan(
+      person.exposed
+        ? `${rows.length} ${rows.length === 1 ? "entity" : "entities"} in Home Assistant`
+        : `nothing published (${rows.length} would be)`
+    ));
+    meta.append(button("settings", () => openPersonEditor(person), "link"));
+    left.append(name, meta);
+
+    const right = document.createElement("div");
+    right.className = "control";
+    right.append(tag(person.exposed ? "published" : "not published"));
     row.append(left, right);
     list.append(row);
   }
@@ -893,6 +944,7 @@ function iconField(value) {
 
 let editingAttribute = null;
 let editingValue = null;
+let editingPerson = null;
 let giving = null;
 
 // The description, shared by everybody holding it.
@@ -967,6 +1019,53 @@ function openAttributeEditor(a) {
   document.getElementById("editor").showModal();
 }
 
+// One person's own settings. The switch here is above everything else: off,
+// none of their entities exist, whatever their attributes say.
+function openPersonEditor(person) {
+  editingPerson = person;
+  const fields = document.getElementById("person-fields");
+  fields.replaceChildren();
+  document.getElementById("person-title").textContent =
+    person.displayName || person.slug || person.externalID;
+
+  const note = document.createElement("p");
+  note.className = "meta wide";
+  note.textContent =
+    "Turning publishing off takes every entity of theirs out of Home Assistant, including the ones standing in for values they never set.";
+  fields.append(note);
+  fields.append(
+    text("displayName", "Display name", person.displayName ?? "", "shown as the device name"),
+    select("exposed", "Publish attributes to Home Assistant",
+      [["true", "yes"], ["false", "no"]], String(!!person.exposed))
+  );
+
+  document.getElementById("person-editor").showModal();
+}
+
+async function savePerson() {
+  const person = editingPerson;
+  if (!person) return;
+  const form = readFields("person-fields");
+  const exposed = form.exposed === true || form.exposed === "true";
+  try {
+    await gql(
+      `mutation($id: ID!, $input: UpdateUserInput!) {
+         updateUser(id: $id, input: $input) { id }
+       }`,
+      {
+        id: person.id,
+        input: { displayName: form.displayName, exposed },
+      }
+    );
+    toast(exposed
+      ? "Published. Their entities are on their way to Home Assistant."
+      : "Not published. Their entities have been taken out of Home Assistant.");
+    await load();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
 // What one person differs on. The value itself has the control in its row,
 // and everything else is the attribute's business.
 function openValueEditor(v) {
@@ -1005,7 +1104,7 @@ function readFields(rootID) {
     const raw = el.value.trim();
     if (el.type === "number") {
       out[el.name] = raw === "" ? null : Number(raw);
-    } else if (el.name === "exposed" || el.name === "writable") {
+    } else if ((el.name === "exposed" || el.name === "writable") && rootID !== "person-fields") {
       out[el.name] = raw === "" ? null : raw === "true";
     } else {
       out[el.name] = raw;
@@ -1167,6 +1266,16 @@ document.getElementById("view-values").addEventListener("click", () => {
 document.getElementById("view-attributes").addEventListener("click", () => {
   view = "attributes";
   render();
+});
+
+document.getElementById("view-people").addEventListener("click", () => {
+  view = "people";
+  render();
+});
+
+document.getElementById("person-editor").addEventListener("close", (e) => {
+  if (e.target.returnValue === "save") savePerson();
+  editingPerson = null;
 });
 
 document.getElementById("editor").addEventListener("close", (e) => {

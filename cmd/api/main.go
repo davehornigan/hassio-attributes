@@ -116,6 +116,7 @@ func main() {
 		// change to a value reaches one.
 		client.AttributeValue.Use(publisher.ValueHook())
 		client.Attribute.Use(publisher.AttributeHook())
+		client.User.Use(publisher.UserHook())
 
 		go func() {
 			if err := mqttpub.RunAsLeader(ctx, dsn, mqttLog, publisher.Run); err != nil {

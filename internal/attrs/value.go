@@ -160,6 +160,20 @@ func Exposed(v *ent.AttributeValue, a *ent.Attribute) bool {
 	return true
 }
 
+// PublishedTo is the whole decision about one entity: the person first, then
+// the attribute and the value. A person who is not published has nothing in
+// Home Assistant, whatever their attributes say.
+//
+// An unknown person counts as not published. Someone holding a value without
+// a row in users has not been synced from Home Assistant, and the default
+// for anybody undecided is off.
+func PublishedTo(u *ent.User, v *ent.AttributeValue, a *ent.Attribute) bool {
+	if u == nil || !u.Exposed {
+		return false
+	}
+	return Exposed(v, a)
+}
+
 func Writable(v *ent.AttributeValue, a *ent.Attribute) bool {
 	if v != nil && v.Writable != nil {
 		return *v.Writable
