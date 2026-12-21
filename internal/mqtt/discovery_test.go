@@ -61,10 +61,7 @@ func TestDefaultEntityIDMatchesTheEntitiesWeReplace(t *testing.T) {
 // heldFor builds the pair everything published works from: one person's row
 // and the attribute that says what it holds.
 func heldFor(a *ent.Attribute, value map[string]interface{}) held {
-	return held{
-		v: &ent.AttributeValue{UserID: "u", JSONValue: value},
-		a: a,
-	}
+	return heldValue(&ent.AttributeValue{UserID: "u", JSONValue: value}, a)
 }
 
 // The name shown in Home Assistant is derived from the attribute name unless

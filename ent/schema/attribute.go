@@ -39,9 +39,13 @@ func (Attribute) Fields() []ent.Field {
 		// pointing at the old one. The type is chosen once and lives as long
 		// as the attribute does — and now one change would move every
 		// person's entity at once, not just one.
+		// auto is not offered: it exists for rows written before the type was
+		// spelled out, where the shape of the stored JSON is the only clue.
+		// Everything created now says what it is, and says string unless
+		// told otherwise — the type that refuses the least.
 		field.Enum("value_type").
-			Values("auto", "string", "number", "bool", "time", "date", "datetime", "json").
-			Default("auto").
+			Values("auto", "string", "number", "bool", "time", "date", "datetime").
+			Default("string").
 			Immutable().
 			Annotations(entgql.OrderField("VALUE_TYPE")),
 
@@ -61,6 +65,28 @@ func (Attribute) Fields() []ent.Field {
 
 		// Entity metadata, all optional, passed straight into the discovery
 		// payload when present.
+		// What a person holds when they have no value of their own.
+		//
+		// An attribute with a default is published to everybody: there is
+		// something to show, so waiting for each person to be given their own
+		// row would only mean an entity missing from one dashboard. An
+		// attribute without one is published only to the people who have a
+		// value, because there would be nothing to put in the state.
+		//
+		// Kept out of both mutation inputs for the same reason json_value is:
+		// it has to match the attribute's type, and the mutations check that
+		// before it reaches the column.
+		// Hidden from the generated type as well as the inputs: the column
+		// keeps {"value": ...}, and the API should hand back the value
+		// itself. graph/extends.graphql declares defaultValue: Any over it.
+		field.JSON("default_value", map[string]interface{}{}).
+			Optional().
+			Annotations(entgql.Skip(
+				entgql.SkipType |
+					entgql.SkipMutationCreateInput |
+					entgql.SkipMutationUpdateInput,
+			)),
+
 		field.String("unit").Optional(),
 
 		// Home Assistant's own vocabularies, spelled out rather than left as

@@ -68,6 +68,7 @@ func main() {
 	// Every clock is stored in UTC, whichever zone it arrived in. Registered
 	// before anything else so no write path can bypass it.
 	client.AttributeValue.Use(attrs.NormalizeHook())
+	client.Attribute.Use(attrs.DefaultHook())
 
 	// The rows written before attributes were split from the people holding
 	// them. The old table has to step aside before ent builds the new one in

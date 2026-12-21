@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/ent/attributevalue"
 	"github.com/davehornigan/hassio-attributes/ent/hook"
@@ -44,12 +46,17 @@ func (p *Publisher) ValueHook() ent.Hook {
 			// nothing left to build the topics from, and the name now lives
 			// in a second row the deleted one pointed at.
 			var doomedUser, doomedName string
+			var doomedAttr uuid.UUID
 			if vm.Op().Is(ent.OpDelete | ent.OpDeleteOne) {
 				if id, exists := vm.ID(); exists {
 					if v, err := p.db.AttributeValue.Query().
 						Where(attributevalue.ID(id)).WithAttribute().Only(ctx); err == nil {
 						if h, err := hold(v); err == nil {
 							doomedUser, doomedName = h.userID(), h.name()
+							// Carried along so the attribute can be asked
+							// whether it has a default to stand in for the
+							// value being deleted.
+							doomedAttr = h.a.ID
 						}
 					}
 				}
@@ -65,6 +72,7 @@ func (p *Publisher) ValueHook() ent.Hook {
 					return p.announce(bg, changeEvent{
 						UserID:        doomedUser,
 						AttributeName: doomedName,
+						AttributeID:   doomedAttr,
 						Deleted:       true,
 					})
 				})

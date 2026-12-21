@@ -40,13 +40,7 @@ func (r *mutationResolver) setValue(ctx context.Context, userID, attributeName s
 		ForUpdate().
 		Only(ctx)
 	if ent.IsNotFound(err) {
-		// The two ways to get here read very differently to whoever is
-		// debugging a script, so they are told apart.
-		exists, checkErr := r.Client.Attribute.Query().Where(attribute.Name(attributeName)).Exist(ctx)
-		if checkErr == nil && !exists {
-			return nil, fmt.Errorf("no attribute called %q", attributeName)
-		}
-		return nil, fmt.Errorf("%s does not have %q", r.personName(ctx, userID), attributeName)
+		return r.firstValue(ctx, tx, userID, attributeName, change)
 	}
 	if err != nil {
 		return nil, err
@@ -69,6 +63,46 @@ func (r *mutationResolver) setValue(ctx context.Context, userID, attributeName s
 	// transaction that has just been committed.
 	updated.Edges.Attribute = current.Edges.Attribute
 	return updated, nil
+}
+
+// firstValue is what happens when the person has no row for this attribute.
+//
+// An attribute with a default is published to everybody, so a write from any
+// of them is the moment they stop following it and start holding a value of
+// their own: the row is created, starting from the default so that keys
+// sitting beside the value survive. Without a default the attribute reaches
+// only the people it was given to, and a write from anybody else is the
+// mistake it always was — told apart from a misspelt name, because the two
+// read very differently to whoever is debugging a script.
+func (r *mutationResolver) firstValue(ctx context.Context, tx *ent.Tx, userID, attributeName string, change func(map[string]interface{}) (map[string]interface{}, error)) (*ent.AttributeValue, error) {
+	a, err := tx.Attribute.Query().Where(attribute.Name(attributeName)).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, fmt.Errorf("no attribute called %q", attributeName)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(a.DefaultValue) == 0 {
+		return nil, fmt.Errorf("%s does not have %q", r.personName(ctx, userID), attributeName)
+	}
+
+	next, err := change(a.DefaultValue)
+	if err != nil {
+		return nil, err
+	}
+	created, err := tx.AttributeValue.Create().
+		SetUserID(userID).
+		SetAttributeID(a.ID).
+		SetJSONValue(next).
+		Save(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	created.Edges.Attribute = a
+	return created, nil
 }
 
 // copyValue keeps the neighbouring keys: a write must not drop whatever sits
@@ -246,4 +280,13 @@ func (r *mutationResolver) findAttribute(ctx context.Context, id *string, name *
 		return a, err
 	}
 	return nil, fmt.Errorf("give attributeID or attributeName")
+}
+
+// valueTypeOf is the type a new attribute will have: the one the input names,
+// or the column's default when it names none.
+func valueTypeOf(input ent.CreateAttributeInput) attribute.ValueType {
+	if input.ValueType != nil {
+		return *input.ValueType
+	}
+	return attribute.DefaultValueType
 }

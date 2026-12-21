@@ -9,6 +9,16 @@ type such as a time of day.
 """
 scalar Any
 
+extend type Attribute {
+    """
+    What a person holds when they have no value of their own, shaped by
+    valueType the same way a value is. An attribute with a default is
+    published to everybody; one without it reaches only the people who have
+    been given a value.
+    """
+    defaultValue: Any
+}
+
 extend type AttributeValue {
     """
     The value itself, shaped by the attribute's valueType: a boolean, a

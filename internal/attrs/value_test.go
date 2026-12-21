@@ -55,6 +55,8 @@ func TestCheckRefusesTheWrongType(t *testing.T) {
 		"time gets a number":    {attribute.ValueTypeTime, map[string]interface{}{"value": 1}, false},
 		"time in the old shape": {attribute.ValueTypeTime, map[string]interface{}{"time": "21:00:00"}, true},
 		"auto accepts all":      {attribute.ValueTypeAuto, map[string]interface{}{"value": "whatever"}, true},
+		"string refuses an object": {attribute.ValueTypeString,
+			map[string]interface{}{"value": map[string]interface{}{"minutes": 30}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := Check(tc.vt, tc.stored)
@@ -204,7 +206,6 @@ func TestStoreTakesWhatTheRequestDecoderProduces(t *testing.T) {
 		"datetime converts to UTC":     {attribute.ValueTypeDatetime, `"2026-12-28T18:00:00+03:00"`, "2026-12-28T15:00:00Z", true},
 		"datetime refuses a bare time": {attribute.ValueTypeDatetime, `"21:00:00"`, nil, false},
 		"datetime refuses a number":    {attribute.ValueTypeDatetime, `1766937600`, nil, false},
-		"json refuses a bare number":   {attribute.ValueTypeJSON, `30`, nil, false},
 		"auto takes a number":          {attribute.ValueTypeAuto, `30`, int64(30), true},
 		"auto takes a string":          {attribute.ValueTypeAuto, `"whatever"`, "whatever", true},
 	} {
@@ -220,26 +221,6 @@ func TestStoreTakesWhatTheRequestDecoderProduces(t *testing.T) {
 				t.Errorf("got %#v, want %#v", got, tc.want)
 			}
 		})
-	}
-}
-
-// A json attribute keeps the whole object, so the numbers inside it have to be
-// unwrapped too: a json.Number left in place is written to the column as a
-// number but comes back out of it as one only by luck of the serialiser.
-func TestStoreUnwrapsNumbersNestedInJSON(t *testing.T) {
-	stored, err := Store(attribute.ValueTypeJSON,
-		decoded(t, `{"minutes": 30, "ratio": 1.5, "deep": {"n": 7}, "list": [1, "two"]}`))
-	if err != nil {
-		t.Fatalf("store: %v", err)
-	}
-	want := map[string]interface{}{
-		"minutes": int64(30),
-		"ratio":   1.5,
-		"deep":    map[string]interface{}{"n": int64(7)},
-		"list":    []interface{}{int64(1), "two"},
-	}
-	if !reflect.DeepEqual(stored, want) {
-		t.Errorf("got %#v, want %#v", stored, want)
 	}
 }
 

@@ -288,3 +288,44 @@ h2.section {
 /* Delete sits at the far end of the row, away from Save. */
 menu .spacer { flex: 1; }
 button.danger { color: var(--danger); }
+
+/* Two screens: what people hold, and the attributes themselves. */
+#views { display: flex; gap: .25rem; margin-left: 1.2rem; }
+#views button {
+  font: inherit;
+  font-size: .85rem;
+  padding: .3rem .7rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+#views button[aria-current="true"] {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+/* A row standing in for a value nobody set: the attribute's default. */
+.row.by-default .name { font-weight: 400; }
+.tag.default-tag { border-color: var(--accent); color: var(--accent); }
+
+/* The link to the Home Assistant page that explains a field. */
+a.docs {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  margin-left: .35rem;
+  vertical-align: -2px;
+  opacity: .55;
+}
+a.docs:hover { opacity: 1; }
+a.docs img { width: 100%; height: 100%; }
+
+/* hidden is an attribute, and a display rule beats it: nav and button both
+   set one, so a hidden element kept showing. */
+[hidden] { display: none !important; }
+
+/* A field's name and its documentation link, on one line. */
+.label-head { display: inline-flex; align-items: center; }

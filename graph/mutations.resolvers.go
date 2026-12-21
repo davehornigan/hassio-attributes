@@ -15,17 +15,43 @@ import (
 )
 
 // CreateAttribute is the resolver for the createAttribute field.
-func (r *mutationResolver) CreateAttribute(ctx context.Context, input ent.CreateAttributeInput) (*ent.Attribute, error) {
-	return r.Client.Attribute.Create().SetInput(input).Save(ctx)
+func (r *mutationResolver) CreateAttribute(ctx context.Context, input ent.CreateAttributeInput, defaultValue any) (*ent.Attribute, error) {
+	create := r.Client.Attribute.Create().SetInput(input)
+	if defaultValue != nil {
+		stored, err := attrs.Store(valueTypeOf(input), defaultValue)
+		if err != nil {
+			return nil, fmt.Errorf("default value: %w", err)
+		}
+		create = create.SetDefaultValue(stored)
+	}
+	return create.Save(ctx)
 }
 
 // UpdateAttribute is the resolver for the updateAttribute field.
-func (r *mutationResolver) UpdateAttribute(ctx context.Context, id string, input ent.UpdateAttributeInput) (*ent.Attribute, error) {
+func (r *mutationResolver) UpdateAttribute(ctx context.Context, id string, input ent.UpdateAttributeInput, defaultValue any, clearDefaultValue *bool) (*ent.Attribute, error) {
 	uid, err := helpers.UUIDFromString(id)
 	if err != nil {
 		return nil, err
 	}
-	return r.Client.Attribute.UpdateOneID(*uid).SetInput(input).Save(ctx)
+	update := r.Client.Attribute.UpdateOneID(*uid).SetInput(input)
+
+	switch {
+	case clearDefaultValue != nil && *clearDefaultValue:
+		// Everybody who was following the default loses their entity, which
+		// the publisher works out from the attribute having none left.
+		update = update.ClearDefaultValue()
+	case defaultValue != nil:
+		current, err := r.Client.Attribute.Get(ctx, *uid)
+		if err != nil {
+			return nil, err
+		}
+		stored, err := attrs.Store(current.ValueType, defaultValue)
+		if err != nil {
+			return nil, fmt.Errorf("default value: %w", err)
+		}
+		update = update.SetDefaultValue(stored)
+	}
+	return update.Save(ctx)
 }
 
 // DeleteAttribute is the resolver for the deleteAttribute field.

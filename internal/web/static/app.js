@@ -18,7 +18,7 @@ const MUTATOR = {
   datetime: { name: "setDatetimeAttribute", arg: "datetime" },
 };
 
-const TYPES = ["bool", "number", "string", "time", "date", "datetime", "json"];
+const TYPES = ["string", "number", "bool", "time", "date", "datetime"];
 
 // Which device classes a type can actually carry.
 //
@@ -64,15 +64,23 @@ const CLASSES_FOR_TYPE = {
   time: ["timestamp"],
   date: ["date"],
   datetime: ["timestamp"],
-  // An object goes out as a plain sensor with a placeholder state.
-  json: [],
 };
 
 // Why a type has nothing to offer, in the words of the thing doing the
 // refusing — "none available" on its own reads like a bug.
+// The page in Home Assistant's own documentation that lists what a field
+// accepts. Linked rather than copied: the lists change with every release,
+// and a copy here would quietly fall behind.
+const DOCS = {
+  deviceClass: {
+    bool: "https://developers.home-assistant.io/docs/core/entity/binary-sensor/#device-classes",
+    other: "https://developers.home-assistant.io/docs/core/entity/sensor/#device-classes",
+  },
+  stateClass: "https://developers.home-assistant.io/docs/core/entity/sensor/#state-classes",
+};
+
 const NO_CLASS_BECAUSE = {
   string: "A string is published as plain text, and only an enum sensor takes a class.",
-  json: "An object is published as a plain sensor, which takes no device class.",
 };
 
 let people = [];
@@ -81,6 +89,8 @@ let values = [];
 let deviceClasses = [];
 let stateClasses = [];
 let current = null; // null means everybody
+// Which screen: the values people hold, or the attributes themselves.
+let view = "values";
 
 async function gql(query, variables = {}) {
   const res = await fetch(QUERY, {
@@ -121,7 +131,7 @@ async function load() {
     attributes(first: 200) {
       edges { node {
         id name displayName valueType icon unit deviceClass stateClass
-        entitySlug exposed writable valueMin valueMax valueStep
+        entitySlug exposed writable valueMin valueMax valueStep defaultValue
       } }
     }
     attributeValues(first: 500) {
@@ -140,8 +150,27 @@ async function load() {
     const v = e.node;
     return { ...v, attr: byID.get(v.attribute.id) || v.attribute };
   });
-  renderPeople();
-  renderList();
+  render();
+}
+
+// render draws whichever screen is showing, and hides the parts that belong
+// to the other one.
+function render() {
+  const values_ = document.getElementById("view-values");
+  const attrs_ = document.getElementById("view-attributes");
+  values_.setAttribute("aria-current", view === "values");
+  attrs_.setAttribute("aria-current", view === "attributes");
+  // People filter the values; the attributes are the same for everybody.
+  document.getElementById("people").hidden = view !== "values";
+  // An attribute is created on the screen that lists them.
+  document.getElementById("add").hidden = view !== "attributes";
+
+  if (view === "values") {
+    renderPeople();
+    renderValues();
+  } else {
+    renderAttributes();
+  }
 }
 
 // The two vocabularies come from the schema itself, so a class added to the
@@ -164,16 +193,17 @@ async function loadVocabularies() {
 function renderPeople() {
   const nav = document.getElementById("people");
   nav.replaceChildren();
-  const all = button(`Everyone (${values.length})`, () => { current = null; renderPeople(); renderList(); });
+  const total = everybody().reduce((n, id) => n + rowsFor(id).length, 0);
+  const all = button(`Everyone (${total})`, () => { current = null; renderPeople(); renderValues(); });
   all.setAttribute("aria-current", current === null);
   nav.append(all);
 
   for (const p of people) {
-    const mine = values.filter((v) => v.userID === p.externalID).length;
+    const mine = rowsFor(p.externalID).length;
     const b = button(`${p.displayName || p.slug || p.externalID} (${mine})`, () => {
       current = p.externalID;
       renderPeople();
-      renderList();
+      renderValues();
     });
     b.setAttribute("aria-current", current === p.externalID);
     nav.append(b);
@@ -188,56 +218,128 @@ function button(label, onClick, cls = "") {
   return b;
 }
 
-function renderList() {
+// What one person has of every attribute: their own values, plus the ones
+// they follow because the attribute has a default. The second kind has no
+// row in the database — it is what Home Assistant is being published, which
+// is what this screen is for.
+function rowsFor(userID) {
+  const mine = new Map(
+    values.filter((v) => v.userID === userID).map((v) => [v.attribute.id, v])
+  );
+  const rows = [];
+  for (const a of attributes) {
+    const v = mine.get(a.id);
+    if (v) {
+      rows.push({ ...v, own: true });
+      continue;
+    }
+    if (a.defaultValue === null || a.defaultValue === undefined) continue;
+    rows.push({
+      id: null,
+      own: false,
+      userID,
+      value: a.defaultValue,
+      exposed: null,
+      writable: null,
+      effectiveExposed: a.exposed !== false,
+      effectiveWritable: a.writable === true,
+      attribute: { id: a.id, name: a.name },
+      attr: a,
+    });
+  }
+  return rows;
+}
+
+function everybody() {
+  const ids = people.map((p) => p.externalID);
+  // Somebody holding a value who was never synced from Home Assistant still
+  // has entities, so they belong on this screen too.
+  for (const v of values) if (!ids.includes(v.userID)) ids.push(v.userID);
+  return ids;
+}
+
+function renderValues() {
   const list = document.getElementById("list");
   list.replaceChildren();
 
-  const rows = values
-    .filter((v) => current === null || v.userID === current)
+  const rows = (current === null ? everybody() : [current])
+    .flatMap((userID) => rowsFor(userID))
     .sort((a, b) => (a.userID + a.attr.name).localeCompare(b.userID + b.attr.name));
 
   if (!rows.length) {
     const p = document.createElement("p");
     p.className = "empty";
-    p.textContent = "Nothing here yet. Create the first attribute.";
+    p.textContent = attributes.length
+      ? "Nobody has any of these yet. Give one out, or give it a default."
+      : "Nothing here yet. Create the first attribute.";
     list.append(p);
   }
 
   for (const v of rows) list.append(renderRow(v));
-  renderUnassigned(list);
 }
 
-// An attribute nobody holds publishes nothing and would otherwise be
-// invisible: created once and then lost, with the name still taken.
-function renderUnassigned(list) {
-  const held = new Set(values.map((v) => v.attribute.id));
-  const spare = attributes.filter((a) => !held.has(a.id));
-  if (!spare.length) return;
+// The attributes themselves: one row each, however many people hold them.
+function renderAttributes() {
+  const list = document.getElementById("list");
+  list.replaceChildren();
 
-  const head = document.createElement("h2");
-  head.className = "section";
-  head.textContent = "Nobody has these yet";
-  list.append(head);
+  if (!attributes.length) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = "No attributes yet.";
+    list.append(p);
+    return;
+  }
 
-  for (const a of spare) {
+  const sorted = [...attributes].sort((a, b) => a.name.localeCompare(b.name));
+  for (const a of sorted) {
+    const holders = values.filter((v) => v.attribute.id === a.id).length;
     const row = document.createElement("div");
-    row.className = "row faded";
+    row.className = "row";
+    if (a.exposed === false) row.classList.add("hidden-entity");
+
     const left = document.createElement("div");
     const name = document.createElement("div");
     name.className = "name";
     name.append(iconImg(a.icon), document.createTextNode(a.displayName || titleCase(a.name)));
+
     const meta = document.createElement("div");
     meta.className = "meta";
-    meta.append(tag(a.valueType), textSpan(a.name));
+    meta.append(tag(a.valueType));
+    if (a.unit) meta.append(tag(a.unit));
+    if (a.deviceClass) meta.append(tag(a.deviceClass));
+    if (a.exposed === false) meta.append(tag("hidden"));
+    if (a.writable) meta.append(tag("writable"));
+    meta.append(textSpan(a.name));
+    // Who it reaches, which is the thing a default changes.
+    meta.append(textSpan(reach(a, holders)));
     meta.append(button("settings", () => openAttributeEditor(a), "link"));
+    meta.append(button("give to…", () => openGive(a), "link"));
     meta.append(button("delete attribute", () => deleteAttribute(a), "link danger"));
+
     left.append(name, meta);
+
     const right = document.createElement("div");
     right.className = "control";
-    right.append(button("Give to…", () => openGive(a)));
+    if (a.defaultValue !== null && a.defaultValue !== undefined) {
+      right.append(tag(`default ${a.defaultValue}`));
+    }
     row.append(left, right);
     list.append(row);
   }
+}
+
+// reach says who gets an entity for this attribute, in the words that
+// decide it: a default reaches everybody, otherwise only those given a value.
+function reach(a, holders) {
+  const hasDefault = a.defaultValue !== null && a.defaultValue !== undefined;
+  if (hasDefault) {
+    return holders
+      ? `everybody (${holders} with a value of their own)`
+      : "everybody, by default";
+  }
+  if (!holders) return "nobody yet";
+  return `${holders} ${holders === 1 ? "person" : "people"}`;
 }
 
 function renderRow(v) {
@@ -251,22 +353,27 @@ function renderRow(v) {
   name.className = "name";
   name.append(iconImg(a.icon), document.createTextNode(a.displayName || titleCase(a.name)));
 
+  if (!v.own) row.classList.add("by-default");
+
   const meta = document.createElement("div");
   meta.className = "meta";
   if (current === null) meta.append(tag(personName(v.userID)));
   meta.append(tag(a.valueType));
   if (!v.effectiveExposed) meta.append(tag("hidden"));
   if (v.effectiveWritable) meta.append(tag("writable"));
-  if (v.exposed !== null || v.writable !== null) meta.append(tag("own rules"));
+  if (v.own && (v.exposed !== null || v.writable !== null)) meta.append(tag("own rules"));
   meta.append(textSpan(a.name));
 
-  meta.append(button("settings", () => openAttributeEditor(a), "link"));
-  meta.append(button("this person", () => openValueEditor(v), "link"));
-  // Two deletions, named after what they delete. One ends this person's
-  // entity; the other ends the attribute for everybody. A single "remove"
-  // covering both would be read as whichever one the reader had in mind.
-  meta.append(button("delete value", () => deleteValue(v), "link"));
-  meta.append(button("delete attribute", () => deleteAttribute(a), "link danger"));
+  if (v.own) {
+    meta.append(button("this person", () => openValueEditor(v), "link"));
+    meta.append(button("delete value", () => deleteValue(v), "link"));
+  } else {
+    // Nothing of their own to edit or delete yet. Saving the control beside
+    // this row is what gives them a value, and these buttons with it.
+    const mark = tag("default");
+    mark.classList.add("default-tag");
+    meta.append(mark);
+  }
 
   left.append(name, meta);
   row.append(left, control(v));
@@ -347,11 +454,18 @@ function control(v) {
       v.value = data[m.name].value;
       save.hidden = true;
       toast("Saved");
+      // A person who was following the attribute's default now holds a
+      // value of their own, with the buttons that come with it: the row has
+      // to be rebuilt rather than just updated in place.
+      if (!v.own) {
+        await load();
+        return;
+      }
     } catch (e) {
       toast(e.message, true);
       // The server refused, so the row still holds the old value: redraw
       // rather than leave the control showing something that was not saved.
-      renderList();
+      renderValues();
     } finally {
       save.disabled = false;
     }
@@ -406,13 +520,6 @@ function control(v) {
       box.append(input);
       break;
     }
-    case "json": {
-      const span = document.createElement("span");
-      span.className = "meta";
-      span.textContent = "object";
-      box.append(span);
-      return box;
-    }
     default: {
       const input = document.createElement("input");
       input.type = "text";
@@ -460,7 +567,7 @@ async function adjust(v, delta) {
       { u: v.userID, n: v.attr.name, d: delta }
     );
     v.value = data.adjustNumberAttribute.value;
-    renderList();
+    renderValues();
     toast(`${delta > 0 ? "+" : ""}${delta} → ${v.value}`);
   } catch (e) {
     toast(e.message, true);
@@ -566,6 +673,36 @@ function select(name, label, options, value = "") {
   return l;
 }
 
+// An information icon linking to the Home Assistant page that lists what
+// this field accepts. The lists move with each release, so the page is the
+// answer rather than anything written here.
+function docsLink(field, href) {
+  const a = document.createElement("a");
+  a.className = "docs";
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noreferrer noopener";
+  a.title = `What ${field} means in Home Assistant`;
+  const img = document.createElement("img");
+  img.src = iconURL("mdi:information-outline");
+  img.alt = `About ${field}`;
+  a.append(img);
+  return a;
+}
+
+// withDocs puts that icon on the same line as the field's name. The label
+// stacks its children, so the name and the icon go into one box together
+// rather than the icon landing on a line of its own.
+function withDocs(field, name, href) {
+  const label = field.querySelector("label") || field;
+  const head = document.createElement("span");
+  head.className = "label-head";
+  const caption = label.firstChild;
+  label.insertBefore(head, caption);
+  head.append(caption, docsLink(name, href));
+  return field;
+}
+
 // The device classes this type can carry, and nothing else.
 function deviceClassField(valueType, value) {
   const wrap = document.createElement("div");
@@ -585,6 +722,7 @@ function deviceClassField(valueType, value) {
   }
 
   const field = select("deviceClass", "device_class", options, value ?? "");
+  withDocs(field, "device_class", DOCS.deviceClass[valueType === "bool" ? "bool" : "other"]);
   wrap.append(field);
 
   if (!fits.length) {
@@ -599,8 +737,13 @@ function deviceClassField(valueType, value) {
 }
 
 function stateClassField(value) {
-  return select("stateClass", "state_class",
-    [["", "none"], ...stateClasses.map((c) => [c, c])], value ?? "");
+  const wrap = document.createElement("div");
+  wrap.dataset.field = "stateClass";
+  wrap.append(withDocs(
+    select("stateClass", "state_class",
+      [["", "none"], ...stateClasses.map((c) => [c, c])], value ?? ""),
+    "state_class", DOCS.stateClass));
+  return wrap;
 }
 
 // A list of checkboxes, not a multi-select: a browser's multi-select hides
@@ -638,6 +781,26 @@ function peoplePicker(label, checked = [], exclude = []) {
 
 function pickedPeople(root) {
   return [...root.querySelectorAll('input[name="person"]:checked')].map((i) => i.value);
+}
+
+// The attribute's default, in whatever shape its type takes. A bool gets
+// three states rather than a checkbox, because "no default" and "default
+// false" are different things: one publishes nothing, the other publishes
+// off.
+function defaultField(valueType, value) {
+  const has = value !== null && value !== undefined;
+  if (valueType === "bool") {
+    return select("defaultValue", "Default value",
+      [["", "no default"], ["true", "yes"], ["false", "no"]],
+      has ? String(value) : "");
+  }
+  const placeholder = {
+    time: "21:00:00",
+    date: "2026-12-31",
+    datetime: "2026-12-31T21:00:00Z",
+    number: "0",
+  }[valueType] || "";
+  return text("defaultValue", "Default value", has ? String(value) : "", placeholder);
 }
 
 // Three states, not two: unset means nobody said, and such a row follows
@@ -752,11 +915,11 @@ function openAttributeEditor(a) {
   if (!a) {
     fields.append(
       text("name", "Attribute name", "", "sleep_time"),
-      select("valueType", "Type", TYPES.map((t) => [t, t]), "bool")
+      select("valueType", "Type", TYPES.map((t) => [t, t]), "string")
     );
   }
 
-  const type = a ? a.valueType : "bool";
+  const type = a ? a.valueType : "string";
   fields.append(
     text("displayName", "Display name", a?.displayName ?? "", "how Home Assistant shows it"),
     text("unit", "Unit", a?.unit ?? "", "₽"),
@@ -767,8 +930,14 @@ function openAttributeEditor(a) {
     number("valueMax", "Maximum", a?.valueMax),
     number("valueStep", "Step", a?.valueStep),
     flagField("exposed", "Published to HA", a ? a.exposed : null),
-    flagField("writable", "Writable from HA", a ? a.writable : null)
+    flagField("writable", "Writable from HA", a ? a.writable : null),
+    defaultField(type, a ? a.defaultValue : null)
   );
+  const reachNote = document.createElement("p");
+  reachNote.className = "meta wide";
+  reachNote.textContent =
+    "With a default, everybody gets this attribute and sees the default until they change it. Without one, only the people it is given to.";
+  fields.append(reachNote);
   fields.append(iconField(a?.icon));
 
   if (!a) {
@@ -778,13 +947,20 @@ function openAttributeEditor(a) {
     );
   }
 
-  // The type decides which device classes fit, so that field is redrawn when
-  // the type changes rather than left offering the wrong vocabulary.
+  // Both classes belong to the type that was picked when they were chosen.
+  // Carrying either across a type change is how an attribute ends up with a
+  // class its new platform refuses, so the type picker clears them both and
+  // offers the new type's vocabulary instead.
   const typePicker = fields.querySelector('select[name="valueType"]');
   if (typePicker) {
     typePicker.addEventListener("change", () => {
       fields.querySelector('[data-field="deviceClass"]')
         .replaceWith(deviceClassField(typePicker.value, ""));
+      fields.querySelector('[data-field="stateClass"]').replaceWith(stateClassField(""));
+      // The default is read as the old type's shape; a time default under a
+      // number attribute would be refused on save.
+      const oldDefault = fields.querySelector('[name="defaultValue"]').closest("label");
+      oldDefault.replaceWith(defaultField(typePicker.value, null));
     });
   }
 
@@ -847,6 +1023,8 @@ function cleared(key) {
 
 async function saveAttribute() {
   const form = readFields("editor-fields");
+  const type = editingAttribute ? editingAttribute.valueType : form.valueType;
+  const defaultValue = form.defaultValue === "" ? null : typedValue(type, form.defaultValue);
   const settings = {};
   for (const key of TEXTISH) if (form[key]) settings[key] = form[key];
   for (const key of NUMBERISH) if (form[key] !== null) settings[key] = form[key];
@@ -861,24 +1039,36 @@ async function saveAttribute() {
       for (const key of [...NUMBERISH, "exposed", "writable"]) {
         if (form[key] === null) input[cleared(key)] = true;
       }
+      // Emptied on purpose: the default goes, and with it the entities of
+      // everybody who was only following it.
       await gql(
-        `mutation($id: ID!, $input: UpdateAttributeInput!) {
-           updateAttribute(id: $id, input: $input) { id }
+        `mutation($id: ID!, $input: UpdateAttributeInput!, $default: Any, $clear: Boolean) {
+           updateAttribute(id: $id, input: $input, defaultValue: $default, clearDefaultValue: $clear) { id }
          }`,
-        { id: editingAttribute.id, input }
+        {
+          id: editingAttribute.id,
+          input,
+          default: defaultValue,
+          clear: defaultValue === null,
+        }
       );
       toast("Saved for everybody holding it");
     } else {
       if (!form.name) { toast("An attribute needs a name", true); return; }
       const userIDs = pickedPeople(document.getElementById("editor-fields"));
       const created = await gql(
-        `mutation($input: CreateAttributeInput!) {
-           createAttribute(input: $input) { id }
+        `mutation($input: CreateAttributeInput!, $default: Any) {
+           createAttribute(input: $input, defaultValue: $default) { id }
          }`,
-        { input: { ...settings, name: form.name, valueType: form.valueType } }
+        {
+          input: { ...settings, name: form.name, valueType: form.valueType },
+          default: defaultValue,
+        }
       );
       if (!userIDs.length) {
-        toast("Created. Nobody has it yet.");
+        toast(defaultValue === null
+          ? "Created. Nobody has it yet."
+          : "Created. Everybody gets it, with the default.");
       } else {
         await gql(
           `mutation($input: AssignAttributeInput!) {
@@ -950,7 +1140,17 @@ function initialValue(type, raw) {
   switch (type) {
     case "bool": return raw === "true" || raw === "1" || raw === "yes";
     case "number": return raw === "" ? 0 : Number(raw);
-    case "json": return {};
+    default: return raw;
+  }
+}
+
+// The same, for a field that may legitimately be empty: a blank default is
+// no default, and "0" has to stay a number rather than become one by luck.
+function typedValue(type, raw) {
+  if (raw === "" || raw === null || raw === undefined) return null;
+  switch (type) {
+    case "bool": return raw === "true";
+    case "number": return Number(raw);
     default: return raw;
   }
 }
@@ -958,6 +1158,16 @@ function initialValue(type, raw) {
 // ---- wiring ----------------------------------------------------------------
 
 document.getElementById("add").addEventListener("click", () => openAttributeEditor(null));
+
+document.getElementById("view-values").addEventListener("click", () => {
+  view = "values";
+  render();
+});
+
+document.getElementById("view-attributes").addEventListener("click", () => {
+  view = "attributes";
+  render();
+});
 
 document.getElementById("editor").addEventListener("close", (e) => {
   if (e.target.returnValue === "save") saveAttribute();

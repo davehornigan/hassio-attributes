@@ -248,7 +248,6 @@ enum AttributeValueType @goModel(model: "github.com/davehornigan/hassio-attribut
   time
   date
   datetime
-  json
 }
 """
 AttributeValueWhereInput is used for filtering AttributeValue objects.

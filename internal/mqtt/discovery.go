@@ -56,7 +56,7 @@ func defaultEntityID(c Component, userSlug string, a *ent.Attribute) string {
 func buildDiscovery(h held, deviceName, userSlug string, t topics) (Component, map[string]interface{}) {
 	a := h.a
 	k := resolveKind(h)
-	writable := attrs.Writable(h.v, a) && writableSupported(k)
+	writable := attrs.Writable(h.v, a)
 	c := component(k, writable)
 
 	stateTopic := t.state(h.userID(), h.name())

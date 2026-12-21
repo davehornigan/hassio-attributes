@@ -11,13 +11,17 @@ import (
 	"github.com/davehornigan/hassio-attributes/ent/attribute"
 )
 
-// held is one person's copy of an attribute: the row carrying the value, and
-// the attribute saying what that value is. Publishing needs both — the topics
-// come from the person and the name, the rendering from the type — and they
-// now live in two tables, so they travel together.
+// held is what one person has of an attribute: the attribute itself, and
+// either the row carrying their own value or nothing, in which case the
+// attribute's default stands in for it. Publishing needs both halves — the
+// topics come from the person and the name, the rendering from the type —
+// and they live in two tables, so they travel together.
 type held struct {
+	user string
+	a    *ent.Attribute
+	// v is nil when this person has no value of their own and the
+	// attribute's default is what gets published.
 	v *ent.AttributeValue
-	a *ent.Attribute
 }
 
 // hold pairs a value with the attribute loaded alongside it. It is an error
@@ -28,12 +32,42 @@ func hold(v *ent.AttributeValue) (held, error) {
 	if err != nil {
 		return held{}, fmt.Errorf("value %s has no attribute loaded: %w", v.ID, err)
 	}
-	return held{v: v, a: a}, nil
+	return heldValue(v, a), nil
 }
 
-func (h held) userID() string                 { return h.v.UserID }
-func (h held) name() string                   { return h.a.Name }
-func (h held) stored() map[string]interface{} { return h.v.JSONValue }
+// heldValue pairs a person's own value with the attribute describing it.
+// hold is the same thing read off an edge the query loaded.
+func heldValue(v *ent.AttributeValue, a *ent.Attribute) held {
+	return held{user: v.UserID, a: a, v: v}
+}
+
+// standIn is what a person has of an attribute they were never given: its
+// default. Only worth publishing when there is a default to publish — see
+// hasDefault.
+func standIn(userID string, a *ent.Attribute) held {
+	return held{user: userID, a: a}
+}
+
+// hasDefault says whether the attribute has something to show a person who
+// has no value of their own. Without one there is nothing to put in the
+// state, so such a person has no entity at all.
+func hasDefault(a *ent.Attribute) bool { return len(a.DefaultValue) > 0 }
+
+func (h held) userID() string { return h.user }
+func (h held) name() string   { return h.a.Name }
+
+// stored is the person's own value, or the attribute's default when they
+// have none.
+func (h held) stored() map[string]interface{} {
+	if h.v != nil {
+		return h.v.JSONValue
+	}
+	return h.a.DefaultValue
+}
+
+// own says whether this is the person's own value rather than the
+// attribute's default standing in for one.
+func (h held) own() bool { return h.v != nil }
 
 // kind is the resolved type of an attribute's value, after "auto" has been
 // worked out from the stored JSON.
@@ -46,7 +80,6 @@ const (
 	kindTime   kind = "time"
 	kindDate   kind = "date"
 	kindMoment kind = "datetime"
-	kindJSON   kind = "json"
 )
 
 // Keys used by the two shapes that exist in the database:
@@ -77,8 +110,6 @@ func resolveKind(h held) kind {
 		return kindDate
 	case attribute.ValueTypeDatetime:
 		return kindMoment
-	case attribute.ValueTypeJSON:
-		return kindJSON
 	}
 	return detectKind(h.v.JSONValue)
 }
@@ -90,7 +121,7 @@ func detectKind(v map[string]interface{}) kind {
 	}
 	raw, ok := v[keyValue]
 	if !ok {
-		return kindJSON
+		return kindString
 	}
 	switch raw.(type) {
 	case bool:
@@ -100,15 +131,10 @@ func detectKind(v map[string]interface{}) kind {
 	case string:
 		return kindString
 	}
-	return kindJSON
+	return kindString
 }
 
 // component maps a kind onto the Home Assistant platform that carries it.
-//
-// A writable JSON attribute has no mutable counterpart — there is no MQTT
-// platform for an arbitrary object, and squeezing one through `text` would
-// silently truncate at the 255 character state limit. Such an attribute is
-// published read-only; see Publisher.publish, which reports it.
 func component(k kind, writable bool) Component {
 	if !writable {
 		switch k {
@@ -136,9 +162,6 @@ func component(k kind, writable bool) Component {
 	}
 }
 
-// writableSupported reports whether a mutable entity can carry this kind.
-func writableSupported(k kind) bool { return k != kindJSON }
-
 // envelope is what goes on the state topic. It carries the value under a
 // stable key plus everything else the attribute holds, so extra fields such as
 // only_fridays arrive as entity attributes without needing their own entity.
@@ -160,8 +183,6 @@ func envelope(h held) ([]byte, error) {
 		if _, ok := stored[keyValue]; !ok {
 			out[keyValue] = stored[keyTime]
 		}
-	case kindJSON:
-		out[keyValue] = "object"
 	default:
 		out[keyValue] = stored[keyValue]
 	}
@@ -173,11 +194,19 @@ func envelope(h held) ([]byte, error) {
 	// Still the id of the row that holds the value, which is what a script
 	// changing it needs; the attribute's own id travels beside it now that
 	// the description lives in its own row.
-	out["id"] = h.v.ID.String()
+	// Only a value of their own has a row to point at. A default has none,
+	// and a script that finds no id knows the person is following the
+	// attribute rather than holding anything.
+	if h.own() {
+		out["id"] = h.v.ID.String()
+		out["updated_at"] = h.v.UpdatedAt.UTC().Format(time.RFC3339)
+	} else {
+		out["default"] = true
+		out["updated_at"] = h.a.UpdatedAt.UTC().Format(time.RFC3339)
+	}
 	out["attribute_id"] = h.a.ID.String()
 	out["attribute_name"] = h.a.Name
-	out["user_id"] = h.v.UserID
-	out["updated_at"] = h.v.UpdatedAt.UTC().Format(time.RFC3339)
+	out["user_id"] = h.userID()
 	return json.Marshal(out)
 }
 

@@ -1,18 +1,30 @@
 type Mutation {
     """
     Creates an attribute: what it is called, what type it holds and how Home
-    Assistant should show it. It belongs to nobody until assignAttribute
-    gives it to somebody, and nothing is published for a person without a
-    value for it.
+    Assistant should show it.
+
+    defaultValue is what people who have no value of their own are published.
+    Given one, the attribute reaches everybody from the moment it exists;
+    without one it reaches only the people assignAttribute gives it to. It
+    has to match valueType, and is refused if it does not.
     """
-    createAttribute(input: CreateAttributeInput!): Attribute!
+    createAttribute(input: CreateAttributeInput!, defaultValue: Any): Attribute!
     """
     Changes an attribute's settings: icon, bounds, display name, and the
     house rule on exposure and writing. The change reaches every person
     holding it, which is what having one description instead of a copy per
     person is for.
+
+    defaultValue sets what people without a value of their own are published;
+    clearDefaultValue takes it away, and with it their entities. Sending
+    neither leaves the default as it was.
     """
-    updateAttribute(id: ID!, input: UpdateAttributeInput!): Attribute!
+    updateAttribute(
+        id: ID!
+        input: UpdateAttributeInput!
+        defaultValue: Any
+        clearDefaultValue: Boolean
+    ): Attribute!
     """
     Removes an attribute, everybody's copy of it, and the entities those
     copies created in Home Assistant.

@@ -93,10 +93,14 @@ func (p *Publisher) applyChange(ctx context.Context, ev changeEvent) {
 	switch {
 	case ev.ReconcileAll:
 		err = p.Reconcile(ctx)
+	case ev.Deleted && ev.AttributeID != uuid.Nil:
+		// The value is gone, but the attribute may have a default that now
+		// stands in for it, so this is a resync rather than a retraction.
+		err = p.SyncPair(ctx, ev.UserID, ev.AttributeID)
 	case ev.Deleted:
 		err = p.retractKey(ctx, ev.UserID, ev.AttributeName)
 	case ev.AttributeID != uuid.Nil:
-		err = p.PublishAttribute(ctx, ev.AttributeID)
+		err = p.SyncAttribute(ctx, ev.AttributeID)
 	default:
 		err = p.PublishByID(ctx, ev.ID)
 	}
