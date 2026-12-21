@@ -58,8 +58,38 @@ button {
 }
 button:hover { filter: brightness(1.08); }
 button.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
-button.link { background: none; border: none; color: var(--muted); padding: .2rem .4rem; }
-button.link:hover { color: var(--danger); }
+/* The small buttons in a row. They used to be bare text, which read as part
+   of the sentence beside them rather than as something to press. */
+button.link {
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: .25rem .6rem;
+  font-size: .78rem;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+button.link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+button.link.danger { color: var(--danger); }
+button.link.danger:hover {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+button.link:disabled { opacity: .5; cursor: default; }
+
+/* The buttons of a row, on their own line under what they act on: mixed in
+   with the tags they were indistinguishable from them. */
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  margin-top: .5rem;
+}
 
 nav {
   display: flex;
@@ -79,7 +109,22 @@ nav button[aria-current="true"] {
   color: #fff;
 }
 
-main { display: grid; gap: .6rem; max-width: 60rem; }
+/* Two columns: the rows are short and the screen is wide, so one column of
+   them left half the window empty and put the bottom of the list out of
+   reach. Each row keeps its own height — a row with its settings open grows
+   without dragging its neighbour with it. */
+main {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: .6rem;
+  max-width: 78rem;
+}
+
+/* Anything that is not one of the items spans both columns. */
+main > h2.section,
+main > p.empty,
+main > button.add-row { grid-column: 1 / -1; }
 
 .row {
   display: grid;
@@ -95,10 +140,12 @@ main { display: grid; gap: .6rem; max-width: 60rem; }
 
 .name { font-weight: 560; }
 .meta { color: var(--muted); font-size: .8rem; display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+/* A tag states a fact; it is not pressable, so it is filled rather than
+   outlined and never looks like the buttons below it. */
 .tag {
-  border: 1px solid var(--line);
+  background: var(--line);
   border-radius: 999px;
-  padding: 0 .5rem;
+  padding: .05rem .5rem;
   font-size: .72rem;
   text-transform: uppercase;
   letter-spacing: .04em;
@@ -177,6 +224,11 @@ menu { display: flex; justify-content: flex-end; gap: .5rem; padding: 1.1rem 0 0
 
 .empty { color: var(--muted); padding: 2rem 0; }
 
+/* One column once two would be too narrow to hold a name and its control. */
+@media (max-width: 62rem) {
+  main { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 34rem) {
   .row { grid-template-columns: 1fr; }
   .control { justify-self: start; }
@@ -227,3 +279,162 @@ button.save {
 button.save[hidden] { display: none; }
 
 button.save:disabled { opacity: 0.6; cursor: default; }
+
+/* An attribute nobody holds: still here, still deletable, but publishing
+   nothing — so it reads quieter than a row that is live. */
+.row.faded { opacity: .65; }
+
+h2.section {
+  margin: 28px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Icons are drawn as images from the icon CDN; a missing one leaves the row
+   aligned rather than jumping. */
+.icon {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  margin-right: 8px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+.icon img { width: 100%; height: 100%; }
+.icon.big { width: 32px; height: 32px; margin: 0; }
+
+.icon-field { grid-column: 1 / -1; }
+.icon-head {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+}
+.icon-head label { flex: 1; }
+
+.icon-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+  gap: 4px;
+  margin-top: 8px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.icon-choice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.icon-choice:hover { border-color: var(--accent); }
+.icon-choice img { width: 20px; height: 20px; }
+
+/* Delete sits at the far end of the row, away from Save. */
+menu .spacer { flex: 1; }
+button.danger { color: var(--danger); }
+
+/* Two screens: what people hold, and the attributes themselves. */
+#views { display: flex; gap: .25rem; margin-left: 1.2rem; }
+#views button {
+  font: inherit;
+  font-size: .85rem;
+  padding: .3rem .8rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--muted);
+  cursor: pointer;
+}
+#views button:hover { color: var(--ink); border-color: var(--accent); }
+#views button[aria-current="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* A row standing in for a value nobody set: the attribute's default. */
+.row.by-default .name { font-weight: 400; }
+.tag.default-tag { border-color: var(--accent); color: var(--accent); }
+
+/* The link to the Home Assistant page that explains a field. */
+a.docs {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  margin-left: .35rem;
+  vertical-align: -2px;
+  opacity: .55;
+}
+a.docs:hover { opacity: 1; }
+a.docs img { width: 100%; height: 100%; }
+
+/* hidden is an attribute, and a display rule beats it: nav and button both
+   set one, so a hidden element kept showing. */
+[hidden] { display: none !important; }
+
+/* A field's name and its documentation link, on one line. */
+.label-head { display: inline-flex; align-items: center; }
+
+/* A yes-or-no setting: its name on the left, and on the right either the
+   switch, or — while nobody has decided — what it inherits and a button that
+   offers to decide. */
+.toggle-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: .82rem;
+  color: var(--muted);
+  padding: .2rem 0;
+  min-height: 2rem;
+}
+.toggle-controls {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+.inherited { font-size: .78rem; }
+
+/* Settings slide out of the row they belong to, instead of covering it. */
+.row.open { border-color: var(--accent); }
+.drawer {
+  grid-column: 1 / -1;
+  margin-top: .85rem;
+  padding-top: .85rem;
+  border-top: 1px solid var(--line);
+  animation: drawer-open .14s ease-out;
+}
+@keyframes drawer-open {
+  from { opacity: 0; transform: translateY(-.35rem); }
+  to   { opacity: 1; transform: none; }
+}
+.drawer-menu {
+  display: flex;
+  justify-content: flex-end;
+  gap: .5rem;
+  padding-top: .9rem;
+}
+
+/* Making an attribute lives on the screen that lists them. In the header it
+   appeared and disappeared with the screen, and everything beside it moved. */
+button.add-row {
+  width: 100%;
+  background: transparent;
+  color: var(--muted);
+  border: 1px dashed var(--line);
+  padding: .75rem;
+  margin-bottom: .2rem;
+}
+button.add-row:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  filter: none;
+}

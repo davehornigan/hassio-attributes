@@ -11,9 +11,27 @@ scalar Any
 
 extend type Attribute {
     """
-    The value itself, shaped by valueType: a boolean, a number, a string, or
-    an object for a time. Prefer it to jsonValue, which wraps everything in
-    {"value": ...} and is on its way out.
+    What a person holds when they have no value of their own, shaped by
+    valueType the same way a value is. An attribute with a default is
+    published to everybody; one without it reaches only the people who have
+    been given a value.
+    """
+    defaultValue: Any
+}
+
+extend type AttributeValue {
+    """
+    The value itself, shaped by the attribute's valueType: a boolean, a
+    number, a string, or an object for a composite type. Prefer it to
+    jsonValue, which wraps everything in {"value": ...}.
     """
     value: Any
+    """
+    Whether this copy is published to Home Assistant, after the person's own
+    exposed and the attribute's have both been consulted. The two fields say
+    what was decided; this one says what happens.
+    """
+    effectiveExposed: Boolean!
+    """Whether Home Assistant may write to it, decided the same way."""
+    effectiveWritable: Boolean!
 }

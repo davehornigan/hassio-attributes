@@ -1,87 +1,106 @@
 type Mutation {
     """
-    Creates an attribute. The value is a separate argument, shaped by
-    valueType: a boolean, a number, a clock string for a time. It is not
-    part of the input because a value is written through the typed mutators
-    from then on, and updateAttribute changes everything but the value.
+    Creates an attribute: what it is called, what type it holds and how Home
+    Assistant should show it.
+
+    defaultValue is what people who have no value of their own are published.
+    Given one, the attribute reaches everybody from the moment it exists;
+    without one it reaches only the people assignAttribute gives it to. It
+    has to match valueType, and is refused if it does not.
     """
-    createAttribute(input: CreateAttributeInput!, value: Any!): Attribute!
+    createAttribute(input: CreateAttributeInput!, defaultValue: Any): Attribute!
     """
-    Creates the same attribute for several people at once, in one
-    transaction. Either everybody gets it or nobody does: a set that stopped
-    halfway would have to be finished or undone by hand, and the people left
-    out are the ones an automation then skips without saying so.
+    Changes an attribute's settings: icon, bounds, display name, and the
+    house rule on exposure and writing. The change reaches every person
+    holding it, which is what having one description instead of a copy per
+    person is for.
+
+    defaultValue sets what people without a value of their own are published;
+    clearDefaultValue takes it away, and with it their entities. Sending
+    neither leaves the default as it was.
     """
-    createAttributeForUsers(input: CreateAttributeForUsersInput!, value: Any!): [Attribute!]!
+    updateAttribute(
+        id: ID!
+        input: UpdateAttributeInput!
+        defaultValue: Any
+        clearDefaultValue: Boolean
+    ): Attribute!
     """
-    Copies an attribute to other people: its settings and the value it holds
-    right now, under the same name. In one transaction, for the same reason
-    as createAttributeForUsers.
+    Removes an attribute, everybody's copy of it, and the entities those
+    copies created in Home Assistant.
     """
-    copyAttributeToUsers(id: ID!, userIDs: [String!]!): [Attribute!]!
+    deleteAttribute(id: ID!): Attribute!
     """
-    Changes an attribute's settings: icon, exposure, bounds, display name.
-    Not its value, which the typed mutators own.
+    Gives an attribute to people, with the value they start on. One
+    transaction: either everybody named gets it or nobody does, because a
+    set that stopped halfway leaves an automation skipping the people it
+    missed without saying anything.
     """
-    updateAttribute(id: ID!, input: UpdateAttributeInput!): Attribute!
+    assignAttribute(input: AssignAttributeInput!): [AttributeValue!]!
+    """
+    Takes an attribute away from one person. The attribute itself stays, as
+    do everybody else's copies; the entity is retracted from Home Assistant.
+    """
+    unassignAttribute(id: ID!): AttributeValue!
+    """
+    Changes what one person differs on: whether their copy is published and
+    whether Home Assistant may write to it. Null on either means "follow the
+    attribute", which is the normal state.
+    """
+    updateAttributeValue(id: ID!, input: UpdateAttributeValueInput!): AttributeValue!
     """
     Adds delta to a numeric attribute and returns it, in one transaction.
-    Not updateAttribute: that one writes a value, this one changes the value
-    that is there. Reading, adding and writing from a Home Assistant script
-    leaves a window where two rewards in the same second lose one of them.
+    Not a plain write: reading, adding and writing from a Home Assistant
+    script leaves a window where two rewards in the same second lose one of
+    them.
     """
-    adjustNumberAttribute(input: AdjustNumberAttributeInput!): Attribute!
+    adjustNumberAttribute(input: AdjustNumberAttributeInput!): AttributeValue!
     """
     Writes a numeric attribute outright, addressed the way a Home Assistant
     script knows it: by person and name, with no row id to look up. Use it
     where the script sets a value regardless of what is there, such as
     resetting a streak; adjustNumberAttribute changes the value that is there.
     """
-    setNumberAttribute(input: SetNumberAttributeInput!): Attribute!
+    setNumberAttribute(input: SetNumberAttributeInput!): AttributeValue!
     """Writes a string attribute, addressed by person and name."""
-    setStringAttribute(input: SetStringAttributeInput!): Attribute!
+    setStringAttribute(input: SetStringAttributeInput!): AttributeValue!
     """
     Writes a boolean attribute, addressed by person and name.
     Fails if the attribute is not a boolean: changing an attribute's type
     would move its entity to another domain and break every dashboard
     pointing at the old entity id.
     """
-    setBoolAttribute(input: SetBoolAttributeInput!): Attribute!
+    setBoolAttribute(input: SetBoolAttributeInput!): AttributeValue!
     """
     Flips a boolean attribute and returns it, in one transaction. Not
     setBoolAttribute: that one writes a value, this one changes the value
     that is there, so a caller does not have to read it first and race
     whoever writes in between.
     """
-    toggleBoolAttribute(input: ToggleBoolAttributeInput!): Attribute!
+    toggleBoolAttribute(input: ToggleBoolAttributeInput!): AttributeValue!
     """
     Writes a time attribute. The clock is wall-clock time and carries no
     zone; an offset sent here is dropped, not applied.
     """
-    setTimeAttribute(input: SetTimeAttributeInput!): Attribute!
+    setTimeAttribute(input: SetTimeAttributeInput!): AttributeValue!
     """
     Writes a date attribute. A date is wall-clock too: a birthday is the same
     day wherever the house stands, so a moment sent here is cut down to its
     date rather than converted.
     """
-    setDateAttribute(input: SetDateAttributeInput!): Attribute!
+    setDateAttribute(input: SetDateAttributeInput!): AttributeValue!
     """
     Writes a datetime attribute. Unlike a time or a date this one is a point
     on the world's timeline, so it is converted to UTC; a value with no zone
     is read as UTC.
     """
-    setDatetimeAttribute(input: SetDatetimeAttributeInput!): Attribute!
-    """Removes an attribute and retracts its Home Assistant entity."""
-    deleteAttribute(id: ID!): Attribute!
+    setDatetimeAttribute(input: SetDatetimeAttributeInput!): AttributeValue!
     """Pulls the people from Home Assistant into the users table right now."""
     syncUsers: SyncUsersResult!
     createUser(input: CreateUserInput!): User!
     updateUser(id: ID!, input: UpdateUserInput!): User!
 }
 
-extend input CreateUserInput {
-    createAttribute: [CreateAttributeInput!]
-}
 """Outcome of a user sync."""
 type SyncUsersResult {
     """How many people were created or updated."""
@@ -90,30 +109,27 @@ type SyncUsersResult {
     republished: Boolean!
 }
 
-
-"""
-CreateAttributeInput with the one person swapped for a list of them.
-Spelled out rather than derived: the generated input carries a required
-userID, and there is no way to say "that input, without this field".
-A field added to the attribute schema has to be added here too, or it
-cannot be set when creating for several people at once.
-"""
-input CreateAttributeForUsersInput {
+"""Who gets an attribute, and what they start on."""
+input AssignAttributeInput {
+    """
+    Which attribute. Either this or attributeName, not both: the id is exact,
+    the name is what a script has to hand.
+    """
+    attributeID: ID
+    attributeName: String
     """Home Assistant user ids. At least one; repeats count once."""
     userIDs: [String!]!
-    attributeName: String!
-    valueType: AttributeValueType
+    """
+    The starting value, shaped by the attribute's type. Refused if it does
+    not match, rather than quietly moving the entity to another domain.
+    """
+    value: Any!
+    """
+    Where this person differs from the attribute's own rule. Left out, they
+    follow it, which is what almost every copy should do.
+    """
     exposed: Boolean
     writable: Boolean
-    unit: String
-    deviceClass: String
-    stateClass: String
-    icon: String
-    displayName: String
-    entitySlug: String
-    valueMin: Float
-    valueMax: Float
-    valueStep: Float
 }
 
 """Which attribute to adjust, and by how much."""

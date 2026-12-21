@@ -6,6 +6,7 @@ import (
 	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/ent/attribute"
 	"github.com/davehornigan/hassio-attributes/ent/hook"
+	"github.com/google/uuid"
 )
 
 // NormalizeHook stores every clock as plain HH:MM:SS, whichever way the write
@@ -16,12 +17,12 @@ import (
 func NormalizeHook() ent.Hook {
 	return hook.On(func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
-			am, ok := m.(*ent.AttributeMutation)
+			vm, ok := m.(*ent.AttributeValueMutation)
 			if !ok {
 				return next.Mutate(ctx, m)
 			}
-			if value, exists := am.JSONValue(); exists {
-				vt, known := declaredType(ctx, am)
+			if value, exists := vm.JSONValue(); exists {
+				vt, known := declaredType(ctx, vm)
 				normalized, changed := value, false
 				if known {
 					normalized, changed = NormalizeByType(vt, value)
@@ -31,7 +32,7 @@ func NormalizeHook() ent.Hook {
 					normalized, changed = NormalizeValue(value)
 				}
 				if changed {
-					am.SetJSONValue(normalized)
+					vm.SetJSONValue(normalized)
 					value = normalized
 				}
 				// Refuse a value that does not match the declared type,
@@ -47,15 +48,52 @@ func NormalizeHook() ent.Hook {
 	}, ent.OpCreate|ent.OpUpdate|ent.OpUpdateOne)
 }
 
-// declaredType is the type the write will leave the row with: the one being
-// set, or the one already stored. Reports false when neither is known, which
-// is the case for a create that leaves value_type at its default.
-func declaredType(ctx context.Context, am *ent.AttributeMutation) (attribute.ValueType, bool) {
-	if vt, exists := am.ValueType(); exists {
+// DefaultHook holds an attribute's default to the same standard as a value
+// of it: same normalisation, same refusal. A default that does not match the
+// type would be published to everybody who has no value of their own, so a
+// string in a number attribute would reach more entities than one person's
+// bad write ever could.
+func DefaultHook() ent.Hook {
+	return hook.On(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			am, ok := m.(*ent.AttributeMutation)
+			if !ok {
+				return next.Mutate(ctx, m)
+			}
+			value, exists := am.DefaultValue()
+			if !exists || len(value) == 0 {
+				return next.Mutate(ctx, m)
+			}
+			vt, known := attributeType(ctx, am)
+			normalized, changed := value, false
+			if known {
+				normalized, changed = NormalizeByType(vt, value)
+			} else {
+				normalized, changed = NormalizeValue(value)
+			}
+			if changed {
+				am.SetDefaultValue(normalized)
+				value = normalized
+			}
+			if known {
+				if err := Check(vt, value); err != nil {
+					return nil, err
+				}
+			}
+			return next.Mutate(ctx, m)
+		})
+	}, ent.OpCreate|ent.OpUpdate|ent.OpUpdateOne)
+}
+
+// attributeType reads the type the default has to match: from the mutation
+// on a create, from the stored row on an update, where the type is immutable
+// and therefore still the one the row was created with.
+func attributeType(ctx context.Context, am *ent.AttributeMutation) (attribute.ValueType, bool) {
+	if vt, ok := am.ValueType(); ok {
 		return vt, vt != attribute.ValueTypeAuto
 	}
-	id, ok := am.ID()
-	if !ok {
+	id, exists := am.ID()
+	if !exists {
 		return "", false
 	}
 	current, err := am.Client().Attribute.Get(ctx, id)
@@ -63,4 +101,32 @@ func declaredType(ctx context.Context, am *ent.AttributeMutation) (attribute.Val
 		return "", false
 	}
 	return current.ValueType, current.ValueType != attribute.ValueTypeAuto
+}
+
+// declaredType is the type of the attribute this value belongs to. The type
+// lives on the attribute now, so it has to be read through the edge: on a
+// create from the id being set, on an update from the row being changed.
+// Reports false when the attribute says "auto", which is what every row
+// written before types were spelled out carries.
+func declaredType(ctx context.Context, vm *ent.AttributeValueMutation) (attribute.ValueType, bool) {
+	attrID, ok := vm.AttributeID()
+	if !ok {
+		id, exists := vm.ID()
+		if !exists {
+			return "", false
+		}
+		current, err := vm.Client().AttributeValue.Get(ctx, id)
+		if err != nil {
+			return "", false
+		}
+		attrID = current.AttributeID
+	}
+	if attrID == uuid.Nil {
+		return "", false
+	}
+	a, err := vm.Client().Attribute.Get(ctx, attrID)
+	if err != nil {
+		return "", false
+	}
+	return a.ValueType, a.ValueType != attribute.ValueTypeAuto
 }

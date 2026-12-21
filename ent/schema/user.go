@@ -26,6 +26,22 @@ func (User) Fields() []ent.Field {
 			entgql.OrderField("DISPLAY_NAME"),
 		),
 
+		// Whether anything of this person's is published to Home Assistant.
+		//
+		// Off by default, and deliberately not nillable: a person appears
+		// here because Home Assistant has one, which says nothing about
+		// whether their attributes belong on anybody's dashboard. An
+		// attribute with a default reaches everybody, so without this a new
+		// person would silently acquire an entity for each of them.
+		//
+		// This is a switch above the others, not another opinion beside
+		// them: turned off, nothing of theirs is published however their
+		// attributes and values are set, and the entities they already have
+		// are retracted.
+		field.Bool("exposed").
+			Default(false).
+			Annotations(entgql.OrderField("EXPOSED")),
+
 		// When the sync last confirmed this user against Home Assistant.
 		// Slug is the person entity's suffix in Home Assistant ("dave" from
 		// person.dave). Entity ids there are built from it, so publishing

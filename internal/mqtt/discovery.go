@@ -48,17 +48,18 @@ func defaultEntityID(c Component, userSlug string, a *ent.Attribute) string {
 	}
 	name := a.EntitySlug
 	if name == "" {
-		name = a.AttributeName
+		name = a.Name
 	}
 	return string(c) + "." + userSlug + "_" + name
 }
 
-func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Component, map[string]interface{}) {
-	k := resolveKind(a)
-	writable := attrs.Writable(a) && writableSupported(k)
+func buildDiscovery(h held, deviceName, userSlug string, t topics) (Component, map[string]interface{}) {
+	a := h.a
+	k := resolveKind(h)
+	writable := attrs.Writable(h.v, a)
 	c := component(k, writable)
 
-	stateTopic := t.state(a.UserID, a.AttributeName)
+	stateTopic := t.state(h.userID(), h.name())
 
 	valueTemplate := "{{ value_json.value }}"
 	switch {
@@ -81,12 +82,12 @@ func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Co
 	// to override it. Spelling the person here produced "Alice Alice - Lunch".
 	name := a.DisplayName
 	if name == "" {
-		name = entityName(a.AttributeName)
+		name = entityName(a.Name)
 	}
 
 	cfg := map[string]interface{}{
 		"name":                     name,
-		"unique_id":                uniqueID(a.UserID, a.AttributeName),
+		"unique_id":                uniqueID(h.userID(), h.name()),
 		"state_topic":              stateTopic,
 		"value_template":           valueTemplate,
 		"json_attributes_topic":    stateTopic,
@@ -95,7 +96,7 @@ func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Co
 		"payload_available":        payloadAvailable,
 		"payload_not_available":    payloadNotAvailable,
 		"device": map[string]interface{}{
-			"identifiers":  []string{t.nodeID(a.UserID)},
+			"identifiers":  []string{t.nodeID(h.userID())},
 			"name":         deviceName,
 			"manufacturer": "hassio-attributes",
 		},
@@ -110,8 +111,12 @@ func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Co
 	if a.Unit != "" {
 		cfg["unit_of_measurement"] = a.Unit
 	}
-	if a.DeviceClass != "" {
-		cfg["device_class"] = a.DeviceClass
+	// Set, and not set to nothing: ent spells an enum as a varchar without a
+	// check constraint, so a row written before the vocabulary existed can
+	// still hold "". Home Assistant does not accept that as a device class,
+	// and an entity it refuses never appears.
+	if a.DeviceClass != nil && *a.DeviceClass != "" {
+		cfg["device_class"] = string(*a.DeviceClass)
 	} else if c == ComponentSensor {
 		// Set here rather than per row so a migrated attribute does not
 		// depend on somebody remembering to fill the column.
@@ -126,12 +131,12 @@ func buildDiscovery(a *ent.Attribute, deviceName, userSlug string, t topics) (Co
 	}
 	// state_class is what puts a numeric entity into long-term statistics, so
 	// it only makes sense on a sensor.
-	if a.StateClass != "" && c == ComponentSensor {
-		cfg["state_class"] = a.StateClass
+	if a.StateClass != nil && *a.StateClass != "" && c == ComponentSensor {
+		cfg["state_class"] = string(*a.StateClass)
 	}
 
 	if writable {
-		cfg["command_topic"] = t.command(a.UserID, a.AttributeName)
+		cfg["command_topic"] = t.command(h.userID(), h.name())
 		// Report the value only once it has been stored, so a failed write
 		// does not leave Home Assistant showing something the database does
 		// not have.

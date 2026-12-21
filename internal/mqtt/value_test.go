@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/davehornigan/hassio-attributes/ent"
+	"github.com/davehornigan/hassio-attributes/ent/attribute"
 	"github.com/google/uuid"
 )
 
@@ -13,15 +14,16 @@ import (
 // the attribute without decoding a global id out of the REST sensor.
 func TestEnvelopeCarriesTheRowIdentity(t *testing.T) {
 	id := uuid.New()
-	a := &ent.Attribute{
-		ID:            id,
-		UserID:        "0870cc52019f46f696e3817c2b27d9d0",
-		AttributeName: "sick_leave",
-		JSONValue:     map[string]interface{}{"value": false},
-		UpdatedAt:     time.Now(),
-	}
+	h := heldValue(&ent.AttributeValue{
+		ID:        id,
+		UserID:    "0870cc52019f46f696e3817c2b27d9d0",
+		JSONValue: map[string]interface{}{"value": false},
+		UpdatedAt: time.Now(),
+	}, &ent.Attribute{
+		Name: "sick_leave",
+	})
 
-	raw, err := envelope(a)
+	raw, err := envelope(h)
 	if err != nil {
 		t.Fatalf("envelope: %v", err)
 	}
@@ -45,14 +47,15 @@ func TestEnvelopeCarriesTheRowIdentity(t *testing.T) {
 // A command must not fold the metadata back into the stored value: it is read
 // from the row, never from the envelope we published.
 func TestCommandDoesNotStoreEnvelopeMetadata(t *testing.T) {
-	a := &ent.Attribute{
-		ID:            uuid.New(),
-		UserID:        "u",
-		AttributeName: "sleep_time",
-		JSONValue:     map[string]interface{}{"time": "21:00:00", "only_fridays": false},
-	}
+	h := heldValue(&ent.AttributeValue{
+		ID:        uuid.New(),
+		UserID:    "u",
+		JSONValue: map[string]interface{}{"time": "21:00:00", "only_fridays": false},
+	}, &ent.Attribute{
+		Name: "sleep_time",
+	})
 
-	next, err := applyCommand(a, []byte("23:30:00"))
+	next, err := applyCommand(h, []byte("23:30:00"))
 	if err != nil {
 		t.Fatalf("applyCommand: %v", err)
 	}
@@ -78,15 +81,16 @@ func TestCommandDoesNotStoreEnvelopeMetadata(t *testing.T) {
 // no date. Home Assistant turns it into a moment with today_at, because it is
 // the one that knows the house's zone.
 func TestTimePublishesTheStoredClock(t *testing.T) {
-	a := &ent.Attribute{
-		ID:            uuid.New(),
-		UserID:        "u",
-		AttributeName: "sleep_time",
-		Writable:      ptr(false),
-		JSONValue:     map[string]interface{}{"time": "21:00:00", "only_fridays": false},
-	}
+	h := heldValue(&ent.AttributeValue{
+		ID:        uuid.New(),
+		UserID:    "u",
+		JSONValue: map[string]interface{}{"time": "21:00:00", "only_fridays": false},
+	}, &ent.Attribute{
+		Name:     "sleep_time",
+		Writable: ptr(false),
+	})
 
-	raw, err := envelope(a)
+	raw, err := envelope(h)
 	if err != nil {
 		t.Fatalf("envelope: %v", err)
 	}
@@ -108,14 +112,15 @@ func TestTimePublishesTheStoredClock(t *testing.T) {
 
 // A writable time stays a bare clock: the time platform rejects a datetime.
 func TestWritableTimeStaysAClock(t *testing.T) {
-	a := &ent.Attribute{
-		ID:            uuid.New(),
-		UserID:        "u",
-		AttributeName: "sleep_time",
-		Writable:      ptr(true),
-		JSONValue:     map[string]interface{}{"time": "21:00:00"},
-	}
-	raw, err := envelope(a)
+	h := heldValue(&ent.AttributeValue{
+		ID:        uuid.New(),
+		UserID:    "u",
+		JSONValue: map[string]interface{}{"time": "21:00:00"},
+	}, &ent.Attribute{
+		Name:     "sleep_time",
+		Writable: ptr(true),
+	})
+	raw, err := envelope(h)
 	if err != nil {
 		t.Fatalf("envelope: %v", err)
 	}
@@ -133,15 +138,16 @@ func TestWritableTimeStaysAClock(t *testing.T) {
 // same way again. Deliberately uses a camelCase key the service does not know,
 // so the test keeps its meaning whatever the real attributes are called.
 func TestKeysAreNeverRewritten(t *testing.T) {
-	a := &ent.Attribute{
-		ID:            uuid.New(),
-		UserID:        "u",
-		AttributeName: "sleep_time",
-		Writable:      ptr(true),
-		JSONValue:     map[string]interface{}{"time": "21:00:00", "someFlag": true},
-	}
+	h := heldValue(&ent.AttributeValue{
+		ID:        uuid.New(),
+		UserID:    "u",
+		JSONValue: map[string]interface{}{"time": "21:00:00", "someFlag": true},
+	}, &ent.Attribute{
+		Name:     "sleep_time",
+		Writable: ptr(true),
+	})
 
-	raw, err := envelope(a)
+	raw, err := envelope(h)
 	if err != nil {
 		t.Fatalf("envelope: %v", err)
 	}
@@ -156,7 +162,7 @@ func TestKeysAreNeverRewritten(t *testing.T) {
 		t.Errorf("a snake_case twin appeared: %v", published)
 	}
 
-	next, err := applyCommand(a, []byte("22:15:00"))
+	next, err := applyCommand(h, []byte("22:15:00"))
 	if err != nil {
 		t.Fatalf("applyCommand: %v", err)
 	}
@@ -171,3 +177,98 @@ func TestKeysAreNeverRewritten(t *testing.T) {
 // ptr spells out a flag a test sets on purpose. The flags are nullable, and
 // null means nobody said: attrs.Exposed and attrs.Writable decide those.
 func ptr(b bool) *bool { return &b }
+
+// A person who was never given a value still gets an entity when the
+// attribute has a default. The state has to say so: a script reading the
+// envelope finds no row id, which is how it tells "nobody set this" from
+// "somebody set it to the same thing".
+func TestADefaultStandsInForAValueNobodySet(t *testing.T) {
+	a := &ent.Attribute{
+		Name:         "wake_time",
+		ValueType:    attribute.ValueTypeTime,
+		DefaultValue: map[string]interface{}{"value": "07:30:00"},
+		UpdatedAt:    time.Now(),
+	}
+	h := standIn("0870cc52019f46f696e3817c2b27d9d0", a)
+
+	if h.own() {
+		t.Fatal("a default is not the person's own value")
+	}
+	if got := h.stored()["value"]; got != "07:30:00" {
+		t.Fatalf("stored: got %v, want the attribute's default", got)
+	}
+
+	raw, err := envelope(h)
+	if err != nil {
+		t.Fatalf("envelope: %v", err)
+	}
+	var out map[string]interface{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out["value"] != "07:30:00" {
+		t.Errorf("value: got %v, want 07:30:00", out["value"])
+	}
+	if out["default"] != true {
+		t.Errorf("default: got %v, want true", out["default"])
+	}
+	if _, ok := out["id"]; ok {
+		t.Error("id: a default has no row behind it, so it must carry no id")
+	}
+	if out["user_id"] != "0870cc52019f46f696e3817c2b27d9d0" {
+		t.Errorf("user_id: got %v", out["user_id"])
+	}
+}
+
+// A person's own value wins over the default, and the entity goes back to
+// carrying a row id.
+func TestTheirOwnValueWinsOverTheDefault(t *testing.T) {
+	a := &ent.Attribute{
+		Name:         "wake_time",
+		ValueType:    attribute.ValueTypeTime,
+		DefaultValue: map[string]interface{}{"value": "07:30:00"},
+	}
+	h := heldValue(&ent.AttributeValue{
+		ID:        uuid.New(),
+		UserID:    "u",
+		JSONValue: map[string]interface{}{"value": "06:15:00"},
+		UpdatedAt: time.Now(),
+	}, a)
+
+	if got := h.stored()["value"]; got != "06:15:00" {
+		t.Fatalf("stored: got %v, want their own value", got)
+	}
+	raw, err := envelope(h)
+	if err != nil {
+		t.Fatalf("envelope: %v", err)
+	}
+	var out map[string]interface{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if _, ok := out["default"]; ok {
+		t.Error("a value of their own is not a default")
+	}
+	if out["id"] == nil {
+		t.Error("id: a value of their own has a row to point at")
+	}
+}
+
+// Whether an attribute reaches people who have no value of their own is the
+// one question the default answers, so it is asked of the attribute alone.
+func TestOnlyAnAttributeWithADefaultReachesEverybody(t *testing.T) {
+	with := &ent.Attribute{DefaultValue: map[string]interface{}{"value": false}}
+	without := &ent.Attribute{}
+	empty := &ent.Attribute{DefaultValue: map[string]interface{}{}}
+
+	if !hasDefault(with) {
+		t.Error("an attribute with a default reaches everybody")
+	}
+	if hasDefault(without) {
+		t.Error("an attribute without one reaches only the people holding a value")
+	}
+	// A default of false is a default; an empty object is not one.
+	if hasDefault(empty) {
+		t.Error("an empty object is not a default")
+	}
+}

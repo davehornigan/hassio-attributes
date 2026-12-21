@@ -11,9 +11,48 @@ import (
 	"github.com/davehornigan/hassio-attributes/internal/attrs"
 )
 
+// DefaultValue is the resolver for the defaultValue field.
+func (r *attributeResolver) DefaultValue(ctx context.Context, obj *ent.Attribute) (any, error) {
+	// Null, not an empty object: an attribute without a default is published
+	// to nobody but the people holding a value, and the page reads this
+	// field to say so.
+	if len(obj.DefaultValue) == 0 {
+		return nil, nil
+	}
+	return attrs.Value(obj.ValueType, obj.DefaultValue), nil
+}
+
 // Value is the resolver for the value field.
-func (r *attributeResolver) Value(ctx context.Context, obj *ent.Attribute) (any, error) {
-	return attrs.Value(obj.ValueType, obj.JSONValue), nil
+func (r *attributeValueResolver) Value(ctx context.Context, obj *ent.AttributeValue) (any, error) {
+	a, err := r.attributeOf(ctx, obj)
+	if err != nil {
+		return nil, err
+	}
+	return attrs.Value(a.ValueType, obj.JSONValue), nil
+}
+
+// EffectiveExposed is the resolver for the effectiveExposed field.
+func (r *attributeValueResolver) EffectiveExposed(ctx context.Context, obj *ent.AttributeValue) (bool, error) {
+	a, err := r.attributeOf(ctx, obj)
+	if err != nil {
+		return false, err
+	}
+	// The person's own switch sits above the attribute's: turned off, none
+	// of their entities exist, however their attributes are set.
+	u, err := r.personOf(ctx, obj)
+	if err != nil {
+		return false, err
+	}
+	return attrs.PublishedTo(u, obj, a), nil
+}
+
+// EffectiveWritable is the resolver for the effectiveWritable field.
+func (r *attributeValueResolver) EffectiveWritable(ctx context.Context, obj *ent.AttributeValue) (bool, error) {
+	a, err := r.attributeOf(ctx, obj)
+	if err != nil {
+		return false, err
+	}
+	return attrs.Writable(obj, a), nil
 }
 
 // Ping is the resolver for the ping field.

@@ -23,28 +23,28 @@ func TestDefaultEntityIDMatchesTheEntitiesWeReplace(t *testing.T) {
 			name:      "entity id follows the attribute name",
 			component: ComponentSwitch,
 			slug:      "dave",
-			attr:      &ent.Attribute{AttributeName: "sick_leave"},
+			attr:      &ent.Attribute{Name: "sick_leave"},
 			expected:  "switch.dave_sick_leave",
 		},
 		{
 			name:      "entity_slug wins when the name never matched",
 			component: ComponentSwitch,
 			slug:      "dave",
-			attr:      &ent.Attribute{AttributeName: "automation_disabled", EntitySlug: "automations_disabled"},
+			attr:      &ent.Attribute{Name: "automation_disabled", EntitySlug: "automations_disabled"},
 			expected:  "switch.dave_automations_disabled",
 		},
 		{
 			name:      "the domain follows the component",
 			component: ComponentSensor,
 			slug:      "dave",
-			attr:      &ent.Attribute{AttributeName: "benefit_money"},
+			attr:      &ent.Attribute{Name: "benefit_money"},
 			expected:  "sensor.dave_benefit_money",
 		},
 		{
 			name:      "no slug yet: let Home Assistant choose, as before",
 			component: ComponentSwitch,
 			slug:      "",
-			attr:      &ent.Attribute{AttributeName: "sick_leave"},
+			attr:      &ent.Attribute{Name: "sick_leave"},
 			expected:  "",
 		},
 	}
@@ -58,6 +58,12 @@ func TestDefaultEntityIDMatchesTheEntitiesWeReplace(t *testing.T) {
 	}
 }
 
+// heldFor builds the pair everything published works from: one person's row
+// and the attribute that says what it holds.
+func heldFor(a *ent.Attribute, value map[string]interface{}) held {
+	return heldValue(&ent.AttributeValue{UserID: "u", JSONValue: value}, a)
+}
+
 // The name shown in Home Assistant is derived from the attribute name unless
 // the attribute carries one of its own.
 func TestDisplayNameOverridesTheDerivedName(t *testing.T) {
@@ -65,16 +71,16 @@ func TestDisplayNameOverridesTheDerivedName(t *testing.T) {
 	// device name itself and cannot be told not to, so repeating the person
 	// would render as "Alice Alice - Lights Out Time".
 	t.Run("derived from the attribute name, every word capitalised", func(t *testing.T) {
-		a := &ent.Attribute{UserID: "u", AttributeName: "lights_out_time", Writable: ptr(true)}
-		_, cfg := buildDiscovery(a, "Alice", "alice", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
+		h := heldFor(&ent.Attribute{Name: "lights_out_time", Writable: ptr(true)}, nil)
+		_, cfg := buildDiscovery(h, "Alice", "alice", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
 		if cfg["name"] != "Lights Out Time" {
 			t.Errorf("want the attribute alone in title case, got %v", cfg["name"])
 		}
 	})
 
 	t.Run("display_name wins", func(t *testing.T) {
-		a := &ent.Attribute{UserID: "u", AttributeName: "sick_leave", DisplayName: "Болеет", Writable: ptr(true)}
-		_, cfg := buildDiscovery(a, "Dave Hornigan", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
+		h := heldFor(&ent.Attribute{Name: "sick_leave", DisplayName: "Болеет", Writable: ptr(true)}, nil)
+		_, cfg := buildDiscovery(h, "Dave Hornigan", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
 		if cfg["name"] != "Болеет" {
 			t.Errorf("want the display name alone, got %v", cfg["name"])
 		}
@@ -82,8 +88,8 @@ func TestDisplayNameOverridesTheDerivedName(t *testing.T) {
 
 	// Sending it is pointless and misleading: MqttEntity hardcodes it.
 	t.Run("has_entity_name is not sent", func(t *testing.T) {
-		a := &ent.Attribute{UserID: "u", AttributeName: "sick_leave", Writable: ptr(true)}
-		_, cfg := buildDiscovery(a, "Dave Hornigan", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
+		h := heldFor(&ent.Attribute{Name: "sick_leave", Writable: ptr(true)}, nil)
+		_, cfg := buildDiscovery(h, "Dave Hornigan", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
 		if _, ok := cfg["has_entity_name"]; ok {
 			t.Errorf("home assistant ignores it, do not send it: %v", cfg["has_entity_name"])
 		}
@@ -93,13 +99,9 @@ func TestDisplayNameOverridesTheDerivedName(t *testing.T) {
 // The moment is built in Home Assistant, not here: it knows the house's zone,
 // and a moment built here would freeze today's offset into a retained state.
 func TestReadOnlyTimeLetsHomeAssistantBuildTheMoment(t *testing.T) {
-	a := &ent.Attribute{
-		UserID:        "u",
-		AttributeName: "sleep_time",
-		Writable:      ptr(false),
-		JSONValue:     map[string]interface{}{"time": "21:00:00"},
-	}
-	c, cfg := buildDiscovery(a, "Dave", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
+	h := heldFor(&ent.Attribute{Name: "sleep_time", Writable: ptr(false)},
+		map[string]interface{}{"time": "21:00:00"})
+	c, cfg := buildDiscovery(h, "Dave", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
 	if c != ComponentSensor {
 		t.Fatalf("want a sensor, got %s", c)
 	}
@@ -113,13 +115,9 @@ func TestReadOnlyTimeLetsHomeAssistantBuildTheMoment(t *testing.T) {
 
 // A writable time is a time entity, which takes a bare clock and no template.
 func TestWritableTimeKeepsThePlainTemplate(t *testing.T) {
-	a := &ent.Attribute{
-		UserID:        "u",
-		AttributeName: "sleep_time",
-		Writable:      ptr(true),
-		JSONValue:     map[string]interface{}{"time": "21:00:00"},
-	}
-	c, cfg := buildDiscovery(a, "Dave", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
+	h := heldFor(&ent.Attribute{Name: "sleep_time", Writable: ptr(true)},
+		map[string]interface{}{"time": "21:00:00"})
+	c, cfg := buildDiscovery(h, "Dave", "dave", topics{discoveryPrefix: "homeassistant", prefix: "attrs"})
 	if c != ComponentTime {
 		t.Fatalf("want a time entity, got %s", c)
 	}

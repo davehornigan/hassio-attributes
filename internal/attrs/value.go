@@ -15,9 +15,6 @@ const keyValue = "value"
 // {"value": ...} for historical reasons; callers should not have to know that.
 func Value(vt attribute.ValueType, stored map[string]interface{}) interface{} {
 	switch vt {
-	case attribute.ValueTypeJSON:
-		// No single value to unwrap: the whole object is the value.
-		return stored
 	case attribute.ValueTypeTime:
 		if v, ok := stored[keyValue]; ok {
 			return v
@@ -120,20 +117,6 @@ func fromJSON(v interface{}) interface{} {
 			return f
 		}
 		return t.String()
-	case map[string]interface{}:
-		// A json attribute keeps the whole object, numbers nested in it
-		// included.
-		out := make(map[string]interface{}, len(t))
-		for k, item := range t {
-			out[k] = fromJSON(item)
-		}
-		return out
-	case []interface{}:
-		out := make([]interface{}, len(t))
-		for i, item := range t {
-			out[i] = fromJSON(item)
-		}
-		return out
 	}
 	return v
 }
@@ -143,13 +126,6 @@ func fromJSON(v interface{}) interface{} {
 // under a "value" key is nobody else's business.
 func Store(vt attribute.ValueType, value interface{}) (map[string]interface{}, error) {
 	value = fromJSON(value)
-	if vt == attribute.ValueTypeJSON {
-		object, ok := value.(map[string]interface{})
-		if !ok {
-			return nil, fmt.Errorf("attribute is json, got %s", describe(value))
-		}
-		return object, nil
-	}
 	stored := map[string]interface{}{keyValue: value}
 	// Normalising here as well as in the hook keeps the error at the edge,
 	// where it can name the argument, rather than deep in a write.
@@ -162,24 +138,50 @@ func Store(vt attribute.ValueType, value interface{}) (map[string]interface{}, e
 	return stored, nil
 }
 
-// Exposed and Writable read the two flags that may be unset. Null is not
-// false: it means the attribute never mentioned the flag, and such a row
-// follows the default of the day. Keeping the defaults here, rather than in
-// the column, is what lets a change of mind reach the rows that never said.
-func Exposed(a *ent.Attribute) bool {
-	if a.Exposed == nil {
-		// Published unless asked otherwise: MQTT is the only road in now,
-		// so an attribute nobody can see is the surprising case.
-		return true
+// Exposed and Writable read the two flags through both rows that may carry
+// them: the person's own copy first, then the attribute, then the default of
+// the day.
+//
+// Null is not false at either level. On a value it means "whatever the
+// attribute says", which is what lets one person's sleep_time stay hidden
+// without every other person's being touched. On an attribute it means
+// "nobody said", so changing the default reaches every such row at once
+// rather than only the ones created afterwards.
+func Exposed(v *ent.AttributeValue, a *ent.Attribute) bool {
+	if v != nil && v.Exposed != nil {
+		// This person differs from the house rule on purpose.
+		return *v.Exposed
 	}
-	return *a.Exposed
+	if a != nil && a.Exposed != nil {
+		return *a.Exposed
+	}
+	// Published unless asked otherwise: MQTT is the only road in now,
+	// so an attribute nobody can see is the surprising case.
+	return true
 }
 
-func Writable(a *ent.Attribute) bool {
-	if a.Writable == nil {
-		// A command topic is a second way to change a value, next to the
-		// typed mutators. Opened on purpose, never by omission.
+// PublishedTo is the whole decision about one entity: the person first, then
+// the attribute and the value. A person who is not published has nothing in
+// Home Assistant, whatever their attributes say.
+//
+// An unknown person counts as not published. Someone holding a value without
+// a row in users has not been synced from Home Assistant, and the default
+// for anybody undecided is off.
+func PublishedTo(u *ent.User, v *ent.AttributeValue, a *ent.Attribute) bool {
+	if u == nil || !u.Exposed {
 		return false
 	}
-	return *a.Writable
+	return Exposed(v, a)
+}
+
+func Writable(v *ent.AttributeValue, a *ent.Attribute) bool {
+	if v != nil && v.Writable != nil {
+		return *v.Writable
+	}
+	if a != nil && a.Writable != nil {
+		return *a.Writable
+	}
+	// A command topic is a second way to change a value, next to the
+	// typed mutators. Opened on purpose, never by omission.
+	return false
 }

@@ -9,9 +9,13 @@
 <body>
 <header>
   <h1>Attributes</h1>
+  <nav id="views" aria-label="Screen">
+    <button id="view-values" aria-current="true">Values</button>
+    <button id="view-attributes">Attributes</button>
+    <button id="view-people">People</button>
+  </nav>
   <div class="actions">
     <button id="sync" class="ghost" title="Re-read people from Home Assistant and republish">Sync</button>
-    <button id="add">New attribute</button>
   </div>
 </header>
 
@@ -31,13 +35,13 @@
   </form>
 </dialog>
 
-<dialog id="copier">
+<dialog id="give">
   <form method="dialog">
-    <h2 id="copier-title">Copy attribute</h2>
-    <div class="grid" id="copier-fields"></div>
+    <h2 id="give-title">Give out</h2>
+    <div class="grid" id="give-fields"></div>
     <menu>
       <button value="cancel" class="ghost">Cancel</button>
-      <button value="copy">Copy</button>
+      <button value="give">Give</button>
     </menu>
   </form>
 </dialog>
