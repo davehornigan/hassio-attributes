@@ -7,6 +7,8 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/adaptor"
 	"github.com/gofiber/fiber/v2/middleware/healthcheck"
 	"os"
+	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/99designs/gqlgen/graphql"
@@ -17,6 +19,7 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	"github.com/gofiber/fiber/v2/middleware/requestid"
 	"github.com/sirupsen/logrus"
+	"github.com/vektah/gqlparser/v2/gqlerror"
 
 	"entgo.io/ent/dialect"
 	_ "github.com/lib/pq"
@@ -111,9 +114,12 @@ func main() {
 
 		go syncer.Run(ctx, haCfg.SyncInterval, func(c context.Context) {
 			// Names may have changed: let the published devices follow.
+			// Announced rather than published, because every replica syncs
+			// and only one of them is connected to the broker — the others
+			// would spend the attempt failing, one logged error per entity.
 			if publisher != nil {
-				if err := publisher.Reconcile(c); err != nil {
-					log.WithError(err).Debug("reconcile after user sync failed")
+				if err := publisher.AnnounceReconcile(c); err != nil {
+					log.WithError(err).Debug("announcing the reconcile after user sync failed")
 				}
 			}
 		})
@@ -147,13 +153,61 @@ func main() {
 		Resolvers: &graph.Resolver{Client: client, Syncer: syncer, Publisher: publisher},
 	}))
 
-	// Inject request ID into context
+	// Inject request ID into context.
+	//
+	// Read under the key the middleware really uses: the adaptor hands the
+	// fasthttp context straight to the handler, and its Value reads the
+	// Fiber locals. The header name was never a key there, so every GraphQL
+	// log line used to come out without an id to match the request line.
 	srv.AroundOperations(func(ctx context.Context, next graphql.OperationHandler) graphql.ResponseHandler {
-		if rid := ctx.Value(fiber.HeaderXRequestID); rid != nil {
+		if rid := ctx.Value(requestid.ConfigDefault.ContextKey); rid != nil {
 			ctx = context.WithValue(ctx, "request_id", rid)
 			ctx = context.WithValue(ctx, "logger", log.WithField("request_id", rid))
 		}
 		return next(ctx)
+	})
+
+	// GraphQL answers 200 whatever happens, so a failed mutation is invisible
+	// in the HTTP log: the caller is told what went wrong and nobody here
+	// keeps a copy. Everything the endpoint refuses is written down.
+	srv.SetErrorPresenter(func(ctx context.Context, e error) *gqlerror.Error {
+		presented := graphql.DefaultErrorPresenter(ctx, e)
+		entry := requestLog(ctx, log).WithField("component", "graphql")
+		if presented.Path != nil {
+			entry = entry.WithField("path", presented.Path.String())
+		}
+		code, _ := presented.Extensions["code"].(string)
+		if code != "" {
+			entry = entry.WithField("code", code)
+		}
+		if graphql.HasOperationContext(ctx) {
+			op := graphql.GetOperationContext(ctx)
+			if op.OperationName != "" {
+				entry = entry.WithField("operation", op.OperationName)
+			}
+			if op.RawQuery != "" {
+				entry = entry.WithField("query", firstLine(op.RawQuery))
+			}
+		}
+		// A malformed or unknown query is the caller's mistake, not this
+		// service failing, and watching one must not page anybody.
+		if code == "GRAPHQL_VALIDATION_FAILED" || code == "GRAPHQL_PARSE_FAILED" {
+			entry.WithError(e).Warn("graphql: request refused")
+		} else {
+			entry.WithError(e).Error("graphql: request failed")
+		}
+		return presented
+	})
+
+	// A panic in a resolver is turned into a polite message for the caller;
+	// the stack is no use to them and every use to whoever reads the logs.
+	srv.SetRecoverFunc(func(ctx context.Context, err interface{}) error {
+		requestLog(ctx, log).
+			WithField("component", "graphql").
+			WithField("panic", fmt.Sprint(err)).
+			WithField("stack", string(debug.Stack())).
+			Error("graphql: resolver panicked")
+		return fmt.Errorf("internal server error")
 	})
 
 	// Mount GraphQL endpoints via adaptor
@@ -170,4 +224,28 @@ func main() {
 	if err := app.Listen(fmt.Sprintf(":%d", srvCfg.Port)); err != nil {
 		log.WithError(err).Fatal("server exited with error")
 	}
+}
+
+// requestLog picks up the entry carrying this request's id, so an error can be
+// lined up with the HTTP log entry it belongs to. Falls back to the plain
+// logger for the errors raised before an operation starts, which never see
+// the middleware.
+func requestLog(ctx context.Context, fallback *logrus.Logger) *logrus.Entry {
+	if entry, ok := ctx.Value("logger").(*logrus.Entry); ok {
+		return entry
+	}
+	return logrus.NewEntry(fallback)
+}
+
+// firstLine keeps the log readable: a query is many lines and the first one
+// names the operation, which is all that is needed to find it again.
+func firstLine(query string) string {
+	line := strings.TrimSpace(query)
+	if i := strings.IndexByte(line, '\n'); i >= 0 {
+		line = line[:i]
+	}
+	if len(line) > 200 {
+		line = line[:200] + "…"
+	}
+	return line
 }
