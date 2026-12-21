@@ -438,3 +438,6 @@ button.add-row:hover {
   border-color: var(--accent);
   filter: none;
 }
+
+/* A line under a field saying what it will take. */
+.hint { font-size: .74rem; }

@@ -712,6 +712,72 @@ function text(name, label, value, placeholder = "") {
   return l;
 }
 
+// The Cyrillic a Russian display name is written in, spelled the way the
+// English half of this service can address it. Not a transliteration
+// standard, just the one people recognise from URLs.
+const CYRILLIC = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z",
+  и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r",
+  с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "c", ч: "ch", ш: "sh", щ: "sch",
+  ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya",
+};
+
+// latinise spells Cyrillic in the alphabet the rest of the service uses,
+// keeping the case so a camelCased Russian name still splits into words.
+//
+// A capital letter spelled with two of them follows the letter after it: in
+// ЧИСТКА the Ч is part of a shouted word and becomes CH, while in Чистка it
+// starts one and becomes Ch. Spelling it Ch either way put a word boundary
+// in the middle of the first word.
+function latinise(text) {
+  const letters = [...text];
+  return letters.map((ch, i) => {
+    const lower = ch.toLowerCase();
+    const spelled = CYRILLIC[lower];
+    if (spelled === undefined) return ch;
+    if (ch === lower) return spelled;
+
+    const next = letters[i + 1] ?? "";
+    const shouting = next !== "" && next === next.toUpperCase() && next !== next.toLowerCase();
+    return shouting ? spelled.toUpperCase()
+      : spelled.charAt(0).toUpperCase() + spelled.slice(1);
+  }).join("");
+}
+
+// attributeName turns what somebody called the attribute into what the rest
+// of the service addresses it by: a topic segment, part of an entity id, and
+// the word they will type in an automation.
+//
+// It takes a name written any of the ways people write them — words apart,
+// sleepTime, SleepTime, SLEEP_TIME — and reads the word boundaries out of
+// each. Spaces and dashes join the words with an underscore, anything else
+// that cannot be in a name is dropped, and a run of underscores collapses to
+// one. What comes out is never longer than the column holding it.
+const NAME_LIMIT = 200;
+
+function attributeName(displayName) {
+  return latinise(displayName || "")
+    // sleepTime, and where SLEEPTime stops shouting: one word into the next.
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/[\s-]+/g, "_")
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, NAME_LIMIT)
+    .replace(/_$/, "");
+}
+
+// A line under a field saying what it will take.
+function withHint(field, hint) {
+  const line = document.createElement("span");
+  line.className = "meta hint";
+  line.textContent = hint;
+  field.append(line);
+  return field;
+}
+
 function number(name, label, value) {
   const l = document.createElement("label");
   l.textContent = label;
@@ -1082,13 +1148,6 @@ function fillAttributeFields(fields, a) {
     fields.append(note);
   }
 
-  if (!a) {
-    fields.append(
-      text("name", "Attribute name", "", "sleep_time"),
-      select("valueType", "Type", TYPES.map((t) => [t, t]), "string")
-    );
-  }
-
   const type = a ? a.valueType : "string";
   fields.append(
     text("displayName", "Display name", a?.displayName ?? "", "how Home Assistant shows it"),
@@ -1109,6 +1168,28 @@ function fillAttributeFields(fields, a) {
     "With a default, everybody gets this attribute and sees the default until they change it. Without one, only the people it is given to.";
   fields.append(reachNote);
   fields.append(iconField(a?.icon));
+
+  // The name follows the display name until somebody edits it themselves,
+  // and then it is theirs: nothing typed on purpose gets overwritten. It
+  // cannot be changed afterwards, which the note says, because topics and
+  // entity ids are built from it.
+  if (!a) {
+    const nameField = text("name", "Attribute name", "", "sleep_time");
+    const nameInput = nameField.querySelector("input");
+    nameInput.pattern = "[a-z0-9_]+";
+    nameInput.maxLength = NAME_LIMIT;
+    nameInput.title = "lowercase letters, digits and underscores only";
+    withHint(nameField, "lowercase letters, digits and underscores; fixed once created");
+
+    const shown = fields.querySelector('input[name="displayName"]');
+    let typedByHand = false;
+    nameInput.addEventListener("input", () => { typedByHand = true; });
+    shown.addEventListener("input", () => {
+      if (!typedByHand) nameInput.value = attributeName(shown.value);
+    });
+
+    fields.append(nameField, select("valueType", "Type", TYPES.map((t) => [t, t]), "string"));
+  }
 
   if (!a) {
     fields.append(
@@ -1322,6 +1403,14 @@ async function saveAttribute(rootID = "editor-fields") {
       toast("Saved for everybody holding it");
     } else {
       if (!form.name) { toast("An attribute needs a name", true); return; }
+      if (!/^[a-z0-9_]+$/.test(form.name)) {
+        toast("A name is lowercase letters, digits and underscores only, like sleep_time", true);
+        return;
+      }
+      if (form.name.length > NAME_LIMIT) {
+        toast(`A name is at most ${NAME_LIMIT} characters`, true);
+        return;
+      }
       const userIDs = pickedPeople(document.getElementById(rootID));
       const created = await gql(
         `mutation($input: CreateAttributeInput!, $default: Any) {

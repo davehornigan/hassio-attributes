@@ -1,6 +1,9 @@
 package schema
 
 import (
+	"fmt"
+	"regexp"
+
 	"entgo.io/contrib/entgql"
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/entsql"
@@ -21,11 +24,37 @@ type Attribute struct {
 	ent.Schema
 }
 
+// nameShape is what an attribute may be called. Deliberately narrow: this is
+// easier to widen later than to take back from names already in use.
+var nameShape = regexp.MustCompile(`^[a-z0-9_]+$`)
+
+// nameLimit is the longest an attribute may be called.
+const nameLimit = 200
+
+// validName says what is wrong rather than that something is, because the
+// message reaches a person typing into a form.
+func validName(name string) error {
+	if !nameShape.MatchString(name) {
+		return fmt.Errorf(
+			"attribute name %q: lowercase letters, digits and underscores only, like \"sleep_time\"", name)
+	}
+	return nil
+}
+
 func (Attribute) Fields() []ent.Field {
 	return []ent.Field{
 		// The name every topic, entity id and typed mutator addresses this
 		// attribute by. Unique across the table now, not per person.
-		field.String("name").NotEmpty().Unique().
+		//
+		// Lowercase letters, digits and underscores, because the name is not
+		// only a label: it is a segment of an MQTT topic, part of an entity
+		// id, and the word a person types in an automation. A capital or a
+		// space survives the database and then reads differently in each of
+		// those places.
+		// 200 is far past any name anybody will type, and short enough that
+		// the column cannot be used to store something that is not a name.
+		field.String("name").NotEmpty().MaxLen(nameLimit).Unique().
+			Validate(validName).
 			Annotations(entgql.OrderField("NAME")),
 
 		// How the value is published to Home Assistant.

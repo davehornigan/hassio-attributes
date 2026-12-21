@@ -225,6 +225,7 @@ func main() {
 		} else {
 			entry.WithError(e).Error("graphql: request failed")
 		}
+		presented.Message = plainly(presented.Message)
 		return presented
 	})
 
@@ -272,6 +273,24 @@ func requestLog(ctx context.Context, fallback *logrus.Logger) *logrus.Entry {
 
 // firstLine keeps the log readable: a query is many lines and the first one
 // names the operation, which is all that is needed to find it again.
+// plainly strips the machinery out of the messages a person reads in the
+// form: the schema's own validators already say what is wrong, and a unique
+// index failing means a name is taken, not that a constraint exists.
+func plainly(msg string) string {
+	// The length validator is ent's own, and says so in ent's words.
+	if strings.Contains(msg, `field "Attribute.name"`) &&
+		strings.Contains(msg, "greater than the required length") {
+		return "an attribute name is at most 200 characters"
+	}
+	if _, rest, found := strings.Cut(msg, `ent: validator failed for field "Attribute.name": `); found {
+		return rest
+	}
+	if strings.Contains(msg, "attributes_name_key") {
+		return "there is already an attribute with that name"
+	}
+	return msg
+}
+
 func firstLine(query string) string {
 	line := strings.TrimSpace(query)
 	if i := strings.IndexByte(line, '\n'); i >= 0 {
