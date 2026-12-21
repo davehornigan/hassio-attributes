@@ -25,8 +25,32 @@
     <h2 id="editor-title">New attribute</h2>
     <div class="grid" id="editor-fields"></div>
     <menu>
+      <button value="delete" id="editor-delete" class="link danger" formnovalidate>Delete attribute</button>
+      <span class="spacer"></span>
       <button value="cancel" class="ghost">Cancel</button>
       <button value="save" id="editor-save">Save</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="value-editor">
+  <form method="dialog">
+    <h2 id="value-title">This person</h2>
+    <div class="grid" id="value-fields"></div>
+    <menu>
+      <button value="cancel" class="ghost">Cancel</button>
+      <button value="save">Save</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="give">
+  <form method="dialog">
+    <h2 id="give-title">Give out</h2>
+    <div class="grid" id="give-fields"></div>
+    <menu>
+      <button value="cancel" class="ghost">Cancel</button>
+      <button value="give">Give</button>
     </menu>
   </form>
 </dialog>

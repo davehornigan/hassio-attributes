@@ -1,8 +1,11 @@
 "use strict";
 
-// One screen over the GraphQL endpoint. Every write goes through a typed
-// mutator, the same ones Home Assistant's scripts use: there is no second
-// road into a value, and this page does not get an exception.
+// One screen over the GraphQL endpoint.
+//
+// An attribute is a description — a name, a type, how Home Assistant shows it
+// — and a person holds a value of it. The list below is the values: one row
+// per person per attribute. Editing the description from a row changes it for
+// everybody holding it, and says so.
 
 const QUERY = "/query";
 
@@ -17,8 +20,31 @@ const MUTATOR = {
 
 const TYPES = ["bool", "number", "string", "time", "date", "datetime", "json"];
 
+// Which device classes make sense for which type. Home Assistant rejects an
+// entity whose class does not fit its platform, and the platform follows from
+// the type — so the ones that fit are offered first and the rest stay
+// reachable underneath.
+const SUGGESTED_CLASSES = {
+  bool: ["battery_charging", "cold", "connectivity", "door", "garage_door",
+    "gas", "heat", "light", "lock", "moisture", "motion", "moving",
+    "occupancy", "opening", "plug", "presence", "problem", "running",
+    "safety", "smoke", "sound", "tamper", "update", "vibration", "window",
+    "outlet", "switch"],
+  number: ["battery", "current", "data_size", "distance", "duration", "energy",
+    "frequency", "humidity", "illuminance", "monetary", "power", "pressure",
+    "signal_strength", "speed", "temperature", "voltage", "volume", "weight"],
+  string: ["enum"],
+  time: ["timestamp"],
+  date: ["date"],
+  datetime: ["timestamp"],
+  json: [],
+};
+
 let people = [];
 let attributes = [];
+let values = [];
+let deviceClasses = [];
+let stateClasses = [];
 let current = null; // null means everybody
 
 async function gql(query, variables = {}) {
@@ -29,8 +55,8 @@ async function gql(query, variables = {}) {
   });
   const body = await res.json();
   if (body.errors && body.errors.length) {
-    // The server's wording is the useful part: "attribute is bool, got
-    // int64" says more than anything this page could invent.
+    // The server's wording is the useful part: "Alice does not have
+    // lunch_time" says more than anything this page could invent.
     throw new Error(body.errors[0].message);
   }
   return body.data;
@@ -56,29 +82,59 @@ function titleCase(name) {
 
 async function load() {
   const data = await gql(`{
-    users(first: 100) { edges { node { id externalID displayName slug syncedAt } } }
-    attributes(first: 500) {
+    users(first: 100) { edges { node { id externalID displayName slug } } }
+    attributes(first: 200) {
       edges { node {
-        id userID attributeName displayName valueType value exposed writable
-        icon unit deviceClass stateClass entitySlug valueMin valueMax valueStep
+        id name displayName valueType icon unit deviceClass stateClass
+        entitySlug exposed writable valueMin valueMax valueStep
+      } }
+    }
+    attributeValues(first: 500) {
+      edges { node {
+        id userID value exposed writable effectiveExposed effectiveWritable
+        attribute { id name }
       } }
     }
   }`);
   people = data.users.edges.map((e) => e.node);
   attributes = data.attributes.edges.map((e) => e.node);
+  // The row the list draws is a value joined to its description, so every
+  // field the controls need sits in one place.
+  const byID = new Map(attributes.map((a) => [a.id, a]));
+  values = data.attributeValues.edges.map((e) => {
+    const v = e.node;
+    return { ...v, attr: byID.get(v.attribute.id) || v.attribute };
+  });
   renderPeople();
   renderList();
+}
+
+// The two vocabularies come from the schema itself, so a class added to the
+// enum on the server shows up here without this file being touched.
+async function loadVocabularies() {
+  try {
+    const data = await gql(`{
+      device: __type(name: "AttributeDeviceClass") { enumValues { name } }
+      state: __type(name: "AttributeStateClass") { enumValues { name } }
+    }`);
+    deviceClasses = (data.device?.enumValues || []).map((v) => v.name);
+    stateClasses = (data.state?.enumValues || []).map((v) => v.name);
+  } catch (e) {
+    // Not fatal: the editor offers nothing rather than refusing to open.
+    deviceClasses = [];
+    stateClasses = [];
+  }
 }
 
 function renderPeople() {
   const nav = document.getElementById("people");
   nav.replaceChildren();
-  const all = button(`Everyone (${attributes.length})`, () => { current = null; renderPeople(); renderList(); });
+  const all = button(`Everyone (${values.length})`, () => { current = null; renderPeople(); renderList(); });
   all.setAttribute("aria-current", current === null);
   nav.append(all);
 
   for (const p of people) {
-    const mine = attributes.filter((a) => a.userID === p.externalID).length;
+    const mine = values.filter((v) => v.userID === p.externalID).length;
     const b = button(`${p.displayName || p.slug || p.externalID} (${mine})`, () => {
       current = p.externalID;
       renderPeople();
@@ -101,52 +157,88 @@ function renderList() {
   const list = document.getElementById("list");
   list.replaceChildren();
 
-  const rows = attributes
-    .filter((a) => current === null || a.userID === current)
-    .sort((a, b) =>
-      (a.userID + a.attributeName).localeCompare(b.userID + b.attributeName)
-    );
+  const rows = values
+    .filter((v) => current === null || v.userID === current)
+    .sort((a, b) => (a.userID + a.attr.name).localeCompare(b.userID + b.attr.name));
 
   if (!rows.length) {
     const p = document.createElement("p");
     p.className = "empty";
     p.textContent = "Nothing here yet. Create the first attribute.";
     list.append(p);
-    return;
   }
 
-  for (const a of rows) list.append(renderRow(a));
+  for (const v of rows) list.append(renderRow(v));
+  renderUnassigned(list);
 }
 
-function renderRow(a) {
+// An attribute nobody holds publishes nothing and would otherwise be
+// invisible: created once and then lost, with the name still taken.
+function renderUnassigned(list) {
+  const held = new Set(values.map((v) => v.attribute.id));
+  const spare = attributes.filter((a) => !held.has(a.id));
+  if (!spare.length) return;
+
+  const head = document.createElement("h2");
+  head.className = "section";
+  head.textContent = "Nobody has these yet";
+  list.append(head);
+
+  for (const a of spare) {
+    const row = document.createElement("div");
+    row.className = "row faded";
+    const left = document.createElement("div");
+    const name = document.createElement("div");
+    name.className = "name";
+    name.append(iconImg(a.icon), document.createTextNode(a.displayName || titleCase(a.name)));
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.append(tag(a.valueType), textSpan(a.name));
+    meta.append(button("settings", () => openAttributeEditor(a), "link"));
+    meta.append(button("delete", () => removeAttribute(a), "link"));
+    left.append(name, meta);
+    const right = document.createElement("div");
+    right.className = "control";
+    right.append(button("Give to…", () => openGive(a)));
+    row.append(left, right);
+    list.append(row);
+  }
+}
+
+function renderRow(v) {
+  const a = v.attr;
   const row = document.createElement("div");
   row.className = "row";
-  // exposed is nullable, and null means nobody said: the default is on.
-  const exposed = a.exposed === null ? true : a.exposed;
-  if (!exposed) row.classList.add("hidden-entity");
+  if (!v.effectiveExposed) row.classList.add("hidden-entity");
 
   const left = document.createElement("div");
   const name = document.createElement("div");
   name.className = "name";
-  name.textContent = a.displayName || titleCase(a.attributeName);
+  name.append(iconImg(a.icon), document.createTextNode(a.displayName || titleCase(a.name)));
+
   const meta = document.createElement("div");
   meta.className = "meta";
-
-  if (current === null) meta.append(tag(personName(a.userID)));
+  if (current === null) meta.append(tag(personName(v.userID)));
   meta.append(tag(a.valueType));
-  if (!exposed) meta.append(tag("hidden"));
-  if (a.writable) meta.append(tag("writable"));
-  const raw = document.createElement("span");
-  raw.textContent = a.attributeName;
-  meta.append(raw);
+  if (!v.effectiveExposed) meta.append(tag("hidden"));
+  if (v.effectiveWritable) meta.append(tag("writable"));
+  if (v.exposed !== null || v.writable !== null) meta.append(tag("own rules"));
+  meta.append(textSpan(a.name));
 
-  meta.append(button("settings", () => openEditor(a), "link"));
-  meta.append(button("copy", () => openCopier(a), "link"));
-  meta.append(button("delete", () => remove(a), "link"));
+  meta.append(button("settings", () => openAttributeEditor(a), "link"));
+  meta.append(button("this person", () => openValueEditor(v), "link"));
+  meta.append(button("copy", () => openCopier(v), "link"));
+  meta.append(button("remove", () => unassign(v), "link"));
 
   left.append(name, meta);
-  row.append(left, control(a));
+  row.append(left, control(v));
   return row;
+}
+
+function textSpan(text) {
+  const s = document.createElement("span");
+  s.textContent = text;
+  return s;
 }
 
 function tag(text) {
@@ -156,15 +248,36 @@ function tag(text) {
   return s;
 }
 
+// A Material Design icon, drawn by name from the icon CDN rather than
+// bundled: the whole set is some seven thousand files and this page needs the
+// dozen somebody picked.
+function iconImg(icon) {
+  const span = document.createElement("span");
+  span.className = "icon";
+  if (!icon) return span;
+  const img = document.createElement("img");
+  img.src = iconURL(icon);
+  img.alt = "";
+  img.loading = "lazy";
+  span.append(img);
+  return span;
+}
+
+function iconURL(icon) {
+  const name = icon.startsWith("mdi:") ? icon.slice(4) : icon;
+  return `https://api.iconify.design/mdi/${encodeURIComponent(name)}.svg?color=%23888888`;
+}
+
 // control builds the editor the type deserves: a switch for a flag, a clock
 // for a time. A text box for everything would be fewer lines and worse.
 //
 // Nothing here writes on its own. A control that saved as it was touched sent
 // every step on the way to the value meant: a number scrolled from 30 to 300
 // wrote 30 first, and a digit typed by mistake was in Home Assistant before
-// it could be taken back. The Save button appears once something changed and
-// goes away once it is written.
-function control(a) {
+// it could be taken back. Save appears once something changed and goes away
+// once it is written.
+function control(v) {
+  const type = v.attr.valueType;
   const box = document.createElement("div");
   box.className = "control";
 
@@ -172,13 +285,12 @@ function control(a) {
   save.hidden = true;
   const touched = () => { save.hidden = false; };
 
-  // read is filled in by whichever control the type gets below.
-  let read = () => a.value;
+  let read = () => v.value;
 
   const commit = async () => {
-    const m = MUTATOR[a.valueType];
+    const m = MUTATOR[type];
     if (!m) {
-      toast(`A ${a.valueType} value cannot be edited here`, true);
+      toast(`A ${type} value cannot be edited here`, true);
       return;
     }
     const value = read();
@@ -189,12 +301,12 @@ function control(a) {
     save.disabled = true;
     try {
       const data = await gql(
-        `mutation($u: String!, $n: String!, $v: ${argType(a.valueType)}!) {
+        `mutation($u: String!, $n: String!, $v: ${argType(type)}!) {
            ${m.name}(input: {userID: $u, attributeName: $n, ${m.arg}: $v}) { value }
          }`,
-        { u: a.userID, n: a.attributeName, v: value }
+        { u: v.userID, n: v.attr.name, v: value }
       );
-      a.value = data[m.name].value;
+      v.value = data[m.name].value;
       save.hidden = true;
       toast("Saved");
     } catch (e) {
@@ -216,13 +328,13 @@ function control(a) {
       }
     });
 
-  switch (a.valueType) {
+  switch (type) {
     case "bool": {
       const label = document.createElement("label");
       label.className = "switch";
       const input = document.createElement("input");
       input.type = "checkbox";
-      input.checked = a.value === true;
+      input.checked = v.value === true;
       input.addEventListener("change", touched);
       read = () => input.checked;
       const slider = document.createElement("span");
@@ -232,14 +344,14 @@ function control(a) {
       break;
     }
     case "number": {
-      const input = numberInput(a);
+      const input = numberInput(v);
       read = () => (input.value === "" ? null : Number(input.value));
       input.addEventListener("input", touched);
       onEnter(input);
       box.append(
-        button("−", () => adjust(a, -step(a)), "ghost"),
+        button("−", () => adjust(v, -step(v)), "ghost"),
         input,
-        button("+", () => adjust(a, step(a)), "ghost")
+        button("+", () => adjust(v, step(v)), "ghost")
       );
       break;
     }
@@ -247,11 +359,10 @@ function control(a) {
     case "date":
     case "datetime": {
       const input = document.createElement("input");
-      input.type = a.valueType === "time" ? "time"
-        : a.valueType === "date" ? "date" : "datetime-local";
-      if (a.valueType === "time") input.step = 1;
-      input.value = forInput(a);
-      read = () => (input.value ? fromInput(a, input.value) : null);
+      input.type = type === "time" ? "time" : type === "date" ? "date" : "datetime-local";
+      if (type === "time") input.step = 1;
+      input.value = forInput(v);
+      read = () => (input.value ? fromInput(v, input.value) : null);
       input.addEventListener("input", touched);
       onEnter(input);
       box.append(input);
@@ -267,7 +378,7 @@ function control(a) {
     default: {
       const input = document.createElement("input");
       input.type = "text";
-      input.value = a.value ?? "";
+      input.value = v.value ?? "";
       read = () => input.value;
       input.addEventListener("input", touched);
       onEnter(input);
@@ -283,18 +394,18 @@ function argType(valueType) {
   return valueType === "bool" ? "Boolean" : valueType === "number" ? "Float" : "String";
 }
 
-function numberInput(a) {
+function numberInput(v) {
   const input = document.createElement("input");
   input.type = "number";
-  input.value = a.value ?? 0;
-  if (a.valueStep != null) input.step = a.valueStep;
-  if (a.valueMin != null) input.min = a.valueMin;
-  if (a.valueMax != null) input.max = a.valueMax;
+  input.value = v.value ?? 0;
+  if (v.attr.valueStep != null) input.step = v.attr.valueStep;
+  if (v.attr.valueMin != null) input.min = v.attr.valueMin;
+  if (v.attr.valueMax != null) input.max = v.attr.valueMax;
   return input;
 }
 
-function step(a) {
-  return a.valueStep || 1;
+function step(v) {
+  return v.attr.valueStep || 1;
 }
 
 // adjust, not set: two people pressing + at the same moment must both count,
@@ -302,17 +413,17 @@ function step(a) {
 // purpose, unlike the field beside it — "add five" is a whole instruction,
 // while a half-typed number is not, and holding it back would mean sending
 // the sum this page worked out instead of the one the row really holds.
-async function adjust(a, delta) {
+async function adjust(v, delta) {
   try {
     const data = await gql(
       `mutation($u: String!, $n: String!, $d: Float!) {
          adjustNumberAttribute(input: {userID: $u, attributeName: $n, delta: $d}) { value }
        }`,
-      { u: a.userID, n: a.attributeName, d: delta }
+      { u: v.userID, n: v.attr.name, d: delta }
     );
-    a.value = data.adjustNumberAttribute.value;
+    v.value = data.adjustNumberAttribute.value;
     renderList();
-    toast(`${delta > 0 ? "+" : ""}${delta} → ${a.value}`);
+    toast(`${delta > 0 ? "+" : ""}${delta} → ${v.value}`);
   } catch (e) {
     toast(e.message, true);
   }
@@ -320,22 +431,35 @@ async function adjust(a, delta) {
 
 // A datetime is stored as a UTC moment; the browser's picker speaks local
 // time. Convert at the edge, in both directions, or an hour goes missing.
-function forInput(a) {
-  if (!a.value) return "";
-  if (a.valueType !== "datetime") return a.value;
-  const d = new Date(a.value);
+function forInput(v) {
+  if (!v.value) return "";
+  if (v.attr.valueType !== "datetime") return v.value;
+  const d = new Date(v.value);
   const pad = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function fromInput(a, raw) {
-  if (a.valueType !== "datetime") return raw;
+function fromInput(v, raw) {
+  if (v.attr.valueType !== "datetime") return raw;
   return new Date(raw).toISOString();
 }
 
-async function remove(a) {
-  const label = `${personName(a.userID)} — ${a.displayName || titleCase(a.attributeName)}`;
-  if (!confirm(`Delete "${label}"?\n\nThe entity disappears from Home Assistant and the value is lost.`)) return;
+async function unassign(v) {
+  const label = `${personName(v.userID)} — ${v.attr.displayName || titleCase(v.attr.name)}`;
+  if (!confirm(`Take "${label}" away?\n\nThe entity disappears from Home Assistant and this person's value is lost. The attribute itself stays.`)) return;
+  try {
+    await gql(`mutation($id: ID!) { unassignAttribute(id: $id) { id } }`, { id: v.id });
+    toast("Taken away");
+    await load();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function removeAttribute(a) {
+  const holders = values.filter((v) => v.attribute.id === a.id).length;
+  const also = holders ? `\n\n${holders} ${holders === 1 ? "person has" : "people have"} it; their values go too.` : "";
+  if (!confirm(`Delete the attribute "${a.name}"?${also}\n\nThis cannot be undone.`)) return;
   try {
     await gql(`mutation($id: ID!) { deleteAttribute(id: $id) { id } }`, { id: a.id });
     toast("Deleted");
@@ -345,42 +469,7 @@ async function remove(a) {
   }
 }
 
-// ---- editor ----------------------------------------------------------------
-
-let editing = null;
-
-function openEditor(a) {
-  editing = a;
-  const fields = document.getElementById("editor-fields");
-  fields.replaceChildren();
-  document.getElementById("editor-title").textContent = a
-    ? `${personName(a.userID)} — ${a.attributeName}`
-    : "New attribute";
-
-  if (!a) {
-    fields.append(
-      peoplePicker("Who gets it", current === null ? [] : [current]),
-      text("attributeName", "Attribute name", "", "sleep_time"),
-      select("valueType", "Type", TYPES.map((t) => [t, t])),
-      text("value", "Initial value", "", "21:00:00")
-    );
-  }
-
-  fields.append(
-    text("displayName", "Display name", a?.displayName ?? "", "how Home Assistant shows it"),
-    text("icon", "Icon", a?.icon ?? "", "mdi:bed-clock"),
-    text("unit", "Unit", a?.unit ?? "", "₽"),
-    text("deviceClass", "device_class", a?.deviceClass ?? ""),
-    text("stateClass", "state_class", a?.stateClass ?? ""),
-    text("entitySlug", "entity_id suffix", a?.entitySlug ?? ""),
-    number("valueMin", "Minimum", a?.valueMin),
-    number("valueMax", "Maximum", a?.valueMax),
-    number("valueStep", "Step", a?.valueStep),
-    flags(a)
-  );
-
-  document.getElementById("editor").showModal();
-}
+// ---- form helpers ----------------------------------------------------------
 
 function text(name, label, value, placeholder = "") {
   const l = document.createElement("label");
@@ -406,40 +495,50 @@ function number(name, label, value) {
   return l;
 }
 
-function select(name, label, options) {
+function select(name, label, options, value = "") {
   const l = document.createElement("label");
   l.textContent = label;
   const s = document.createElement("select");
   s.name = name;
-  for (const [value, caption] of options) {
-    const o = document.createElement("option");
-    o.value = value;
-    o.textContent = caption;
-    s.append(o);
+  for (const opt of options) {
+    if (Array.isArray(opt)) {
+      const o = document.createElement("option");
+      o.value = opt[0];
+      o.textContent = opt[1];
+      s.append(o);
+    } else {
+      const g = document.createElement("optgroup");
+      g.label = opt.label;
+      for (const [v, caption] of opt.options) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = caption;
+        g.append(o);
+      }
+      s.append(g);
+    }
   }
+  s.value = value ?? "";
   l.append(s);
   return l;
 }
 
-// Three states, not two: unset means nobody said, and such an attribute
-// follows whatever the default is. Flattening that to a checkbox would write
-// a decision nobody made.
-function flags(a) {
-  const wrap = document.createElement("div");
-  wrap.className = "pair";
-  for (const [name, label] of [["exposed", "Published to HA"], ["writable", "Writable from HA"]]) {
-    const value = a ? a[name] : null;
-    wrap.append(
-      select(name, label, [
-        ["", "default"],
-        ["true", "yes"],
-        ["false", "no"],
-      ])
-    );
-    const s = wrap.querySelector(`select[name="${name}"]`);
-    s.value = value === null || value === undefined ? "" : String(value);
-  }
-  return wrap;
+// The two Home Assistant vocabularies, with the ones that fit this type
+// first. Picking one that does not fit is how an entity ends up rejected
+// without a word anywhere.
+function deviceClassField(valueType, value) {
+  const fits = new Set(SUGGESTED_CLASSES[valueType] || []);
+  const suggested = deviceClasses.filter((c) => fits.has(c));
+  const rest = deviceClasses.filter((c) => !fits.has(c));
+  const options = [["", "none"]];
+  if (suggested.length) options.push({ label: `Fits a ${valueType}`, options: suggested.map((c) => [c, c]) });
+  if (rest.length) options.push({ label: "Everything else", options: rest.map((c) => [c, c]) });
+  return select("deviceClass", "device_class", options, value ?? "");
+}
+
+function stateClassField(value) {
+  return select("stateClass", "state_class",
+    [["", "none"], ...stateClasses.map((c) => [c, c])], value ?? "");
 }
 
 // A list of checkboxes, not a multi-select: a browser's multi-select hides
@@ -479,56 +578,213 @@ function pickedPeople(root) {
   return [...root.querySelectorAll('input[name="person"]:checked')].map((i) => i.value);
 }
 
-// ---- copying ---------------------------------------------------------------
+// Three states, not two: unset means nobody said, and such a row follows
+// whatever the level above it says. Flattening that to a checkbox would write
+// a decision nobody made.
+function flagField(name, label, value) {
+  return select(name, label, [["", "default"], ["true", "yes"], ["false", "no"]],
+    value === null || value === undefined ? "" : String(value));
+}
 
+// ---- icon picker -----------------------------------------------------------
+
+// Icons are searched against the icon CDN rather than shipped with the page.
+// Typing a name by hand still works, and still works with no network — which
+// is the whole fallback this needs.
+function iconField(value) {
+  const wrap = document.createElement("div");
+  wrap.className = "icon-field";
+
+  const label = document.createElement("label");
+  label.textContent = "Icon";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.name = "icon";
+  input.value = value ?? "";
+  input.placeholder = "mdi:bed-clock";
+  label.append(input);
+
+  const preview = document.createElement("span");
+  preview.className = "icon big";
+  const drawPreview = () => {
+    preview.replaceChildren();
+    const name = input.value.trim();
+    if (name) preview.append(...iconImg(name).childNodes);
+  };
+  drawPreview();
+
+  const results = document.createElement("div");
+  results.className = "icon-results";
+
+  let timer = null;
+  const search = () => {
+    clearTimeout(timer);
+    const query = input.value.trim().replace(/^mdi:/, "");
+    if (query.length < 2) {
+      results.replaceChildren();
+      return;
+    }
+    timer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `https://api.iconify.design/search?query=${encodeURIComponent(query)}&prefix=mdi&limit=36`
+        );
+        const body = await res.json();
+        results.replaceChildren();
+        for (const name of body.icons || []) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "icon-choice";
+          b.title = name;
+          const img = document.createElement("img");
+          img.src = iconURL(name);
+          img.alt = name;
+          b.append(img);
+          b.addEventListener("click", () => {
+            input.value = name;
+            drawPreview();
+            results.replaceChildren();
+          });
+          results.append(b);
+        }
+      } catch (e) {
+        // Offline, or the CDN is unreachable. The text field is the whole
+        // feature without it, so say nothing and let it be typed.
+        results.replaceChildren();
+      }
+    }, 250);
+  };
+
+  input.addEventListener("input", () => { drawPreview(); search(); });
+
+  const head = document.createElement("div");
+  head.className = "icon-head";
+  head.append(preview, label);
+  wrap.append(head, results);
+  return wrap;
+}
+
+// ---- editors ---------------------------------------------------------------
+
+let editingAttribute = null;
+let editingValue = null;
 let copying = null;
+let giving = null;
 
-function openCopier(a) {
-  copying = a;
+// The description, shared by everybody holding it.
+function openAttributeEditor(a) {
+  editingAttribute = a;
+  const fields = document.getElementById("editor-fields");
+  fields.replaceChildren();
+  document.getElementById("editor-title").textContent = a ? a.name : "New attribute";
+
+  const holders = a ? values.filter((v) => v.attribute.id === a.id).length : 0;
+  const note = document.createElement("p");
+  note.className = "meta wide";
+  note.textContent = a
+    ? holders
+      ? `Held by ${holders} ${holders === 1 ? "person" : "people"}: a change here reaches all of them.`
+      : "Nobody has this attribute yet."
+    : "The attribute itself. Pick who gets it at the bottom.";
+  fields.append(note);
+
+  if (!a) {
+    fields.append(
+      text("name", "Attribute name", "", "sleep_time"),
+      select("valueType", "Type", TYPES.map((t) => [t, t]), "bool")
+    );
+  }
+
+  const type = a ? a.valueType : "bool";
+  fields.append(
+    text("displayName", "Display name", a?.displayName ?? "", "how Home Assistant shows it"),
+    text("unit", "Unit", a?.unit ?? "", "₽"),
+    deviceClassField(type, a?.deviceClass),
+    stateClassField(a?.stateClass),
+    text("entitySlug", "entity_id suffix", a?.entitySlug ?? ""),
+    number("valueMin", "Minimum", a?.valueMin),
+    number("valueMax", "Maximum", a?.valueMax),
+    number("valueStep", "Step", a?.valueStep),
+    flagField("exposed", "Published to HA", a ? a.exposed : null),
+    flagField("writable", "Writable from HA", a ? a.writable : null)
+  );
+  fields.append(iconField(a?.icon));
+
+  // Deleting is only on offer for one that exists, and it is the only way to
+  // reach an attribute somebody still holds: taking it away person by person
+  // first would be the alternative.
+  document.getElementById("editor-delete").hidden = !a;
+
+  if (!a) {
+    fields.append(
+      text("value", "Starting value", "", "21:00:00"),
+      peoplePicker("Who gets it", current === null ? [] : [current])
+    );
+  }
+
+  // The type decides which device classes fit, so that field is redrawn when
+  // the type changes rather than left offering the wrong vocabulary.
+  const typePicker = fields.querySelector('select[name="valueType"]');
+  if (typePicker) {
+    typePicker.addEventListener("change", () => {
+      const old = fields.querySelector('select[name="deviceClass"]').closest("label");
+      old.replaceWith(deviceClassField(typePicker.value, ""));
+    });
+  }
+
+  document.getElementById("editor").showModal();
+}
+
+// What one person differs on. The value itself has the control in its row,
+// and everything else is the attribute's business.
+function openValueEditor(v) {
+  editingValue = v;
+  const fields = document.getElementById("value-fields");
+  fields.replaceChildren();
+  document.getElementById("value-title").textContent = `${personName(v.userID)} — ${v.attr.name}`;
+
+  const note = document.createElement("p");
+  note.className = "meta wide";
+  note.textContent = "Default means following the attribute, which is what almost every copy should do.";
+  fields.append(note,
+    flagField("exposed", "Published to HA", v.exposed),
+    flagField("writable", "Writable from HA", v.writable));
+
+  document.getElementById("value-editor").showModal();
+}
+
+function openCopier(v) {
+  copying = v;
   document.getElementById("copier-title").textContent =
-    `Copy ${a.displayName || titleCase(a.attributeName)}`;
+    `Copy ${v.attr.displayName || titleCase(v.attr.name)}`;
   const body = document.getElementById("copier-fields");
   body.replaceChildren();
 
   const note = document.createElement("p");
-  note.className = "meta";
-  note.textContent = `From ${personName(a.userID)}, with its settings and its current value.`;
-  // People who already have an attribute by this name cannot get a second
-  // one, so they are not offered: the server would refuse the whole copy.
-  const taken = attributes
-    .filter((x) => x.attributeName === a.attributeName)
-    .map((x) => x.userID);
+  note.className = "meta wide";
+  note.textContent = `From ${personName(v.userID)}, with the value it holds right now.`;
+  const taken = values.filter((x) => x.attribute.id === v.attribute.id).map((x) => x.userID);
   body.append(note, peoplePicker("Copy to", [], taken));
 
   document.getElementById("copier").showModal();
 }
 
-async function copyToPeople() {
-  const a = copying;
-  if (!a) return;
-  const userIDs = pickedPeople(document.getElementById("copier-fields"));
-  if (!userIDs.length) {
-    toast("Pick at least one person", true);
-    return;
-  }
-  try {
-    const data = await gql(
-      `mutation($id: ID!, $userIDs: [String!]!) {
-         copyAttributeToUsers(id: $id, userIDs: $userIDs) { id userID }
-       }`,
-      { id: a.id, userIDs }
-    );
-    const made = data.copyAttributeToUsers.map((x) => personName(x.userID));
-    toast(`Copied to ${made.join(", ")}`);
-    await load();
-  } catch (e) {
-    toast(e.message, true);
-  }
+function openGive(a) {
+  giving = a;
+  document.getElementById("give-title").textContent = `Give out ${a.name}`;
+  const body = document.getElementById("give-fields");
+  body.replaceChildren();
+  const taken = values.filter((x) => x.attribute.id === a.id).map((x) => x.userID);
+  body.append(
+    text("value", "Starting value", "", a.valueType === "time" ? "21:00:00" : ""),
+    peoplePicker("Who gets it", [], taken)
+  );
+  document.getElementById("give").showModal();
 }
 
-function readEditor() {
+function readFields(rootID) {
   const out = {};
-  for (const el of document.querySelectorAll("#editor-fields input, #editor-fields select")) {
+  for (const el of document.querySelectorAll(`#${rootID} input, #${rootID} select`)) {
     if (el.name === "person") continue; // read separately, several at a time
     const raw = el.value.trim();
     if (el.type === "number") {
@@ -542,47 +798,62 @@ function readEditor() {
   return out;
 }
 
-async function save() {
-  const form = readEditor();
+const TEXTISH = ["displayName", "icon", "unit", "entitySlug", "deviceClass", "stateClass"];
+const NUMBERISH = ["valueMin", "valueMax", "valueStep"];
+
+function cleared(key) {
+  return `clear${key[0].toUpperCase()}${key.slice(1)}`;
+}
+
+async function saveAttribute() {
+  const form = readFields("editor-fields");
   const settings = {};
-  for (const key of ["displayName", "icon", "unit", "deviceClass", "stateClass", "entitySlug"]) {
-    if (form[key] !== "") settings[key] = form[key];
-  }
-  for (const key of ["valueMin", "valueMax", "valueStep"]) {
-    if (form[key] !== null) settings[key] = form[key];
-  }
-  for (const key of ["exposed", "writable"]) {
-    if (form[key] !== null) settings[key] = form[key];
-  }
+  for (const key of TEXTISH) if (form[key]) settings[key] = form[key];
+  for (const key of NUMBERISH) if (form[key] !== null) settings[key] = form[key];
+  for (const key of ["exposed", "writable"]) if (form[key] !== null) settings[key] = form[key];
 
   try {
-    if (editing) {
+    if (editingAttribute) {
+      // A field left blank is cleared rather than left behind: the editor
+      // showed what was there, so an emptied field is a decision.
+      const input = { ...settings };
+      for (const key of TEXTISH) if (!form[key]) input[cleared(key)] = true;
+      for (const key of [...NUMBERISH, "exposed", "writable"]) {
+        if (form[key] === null) input[cleared(key)] = true;
+      }
       await gql(
         `mutation($id: ID!, $input: UpdateAttributeInput!) {
            updateAttribute(id: $id, input: $input) { id }
          }`,
-        { id: editing.id, input: settings }
+        { id: editingAttribute.id, input }
       );
-      toast("Settings saved");
+      toast("Saved for everybody holding it");
     } else {
-      if (!form.attributeName) { toast("An attribute needs a name", true); return; }
+      if (!form.name) { toast("An attribute needs a name", true); return; }
       const userIDs = pickedPeople(document.getElementById("editor-fields"));
-      if (!userIDs.length) { toast("Pick at least one person", true); return; }
-      // The same mutation for one person as for ten: the server writes them
-      // in one transaction, so a name already taken by the third person
-      // leaves the first two uncreated rather than half a set to clean up.
-      const data = await gql(
-        `mutation($input: CreateAttributeForUsersInput!, $value: Any!) {
-           createAttributeForUsers(input: $input, value: $value) { id }
+      const created = await gql(
+        `mutation($input: CreateAttributeInput!) {
+           createAttribute(input: $input) { id }
          }`,
-        {
-          input: { ...settings, userIDs, attributeName: form.attributeName, valueType: form.valueType },
-          value: initialValue(form.valueType, form.value),
-        }
+        { input: { ...settings, name: form.name, valueType: form.valueType } }
       );
-      toast(data.createAttributeForUsers.length > 1
-        ? `Created for ${data.createAttributeForUsers.length} people`
-        : "Created");
+      if (!userIDs.length) {
+        toast("Created. Nobody has it yet.");
+      } else {
+        await gql(
+          `mutation($input: AssignAttributeInput!) {
+             assignAttribute(input: $input) { id }
+           }`,
+          {
+            input: {
+              attributeID: created.createAttribute.id,
+              userIDs,
+              value: initialValue(form.valueType, form.value),
+            },
+          }
+        );
+        toast(userIDs.length > 1 ? `Created and given to ${userIDs.length} people` : "Created and given out");
+      }
     }
     await load();
   } catch (e) {
@@ -590,7 +861,69 @@ async function save() {
   }
 }
 
-// A new attribute needs a value of the right shape straight away: the server
+async function saveValueRules() {
+  const v = editingValue;
+  if (!v) return;
+  const form = readFields("value-fields");
+  const input = {};
+  for (const key of ["exposed", "writable"]) {
+    if (form[key] === null) input[cleared(key)] = true;
+    else input[key] = form[key];
+  }
+  try {
+    await gql(
+      `mutation($id: ID!, $input: UpdateAttributeValueInput!) {
+         updateAttributeValue(id: $id, input: $input) { id }
+       }`,
+      { id: v.id, input }
+    );
+    toast("Saved");
+    await load();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function copyToPeople() {
+  const v = copying;
+  if (!v) return;
+  const userIDs = pickedPeople(document.getElementById("copier-fields"));
+  if (!userIDs.length) { toast("Pick at least one person", true); return; }
+  try {
+    const data = await gql(
+      `mutation($id: ID!, $userIDs: [String!]!) {
+         copyAttributeToUsers(id: $id, userIDs: $userIDs) { userID }
+       }`,
+      { id: v.id, userIDs }
+    );
+    toast(`Copied to ${data.copyAttributeToUsers.map((x) => personName(x.userID)).join(", ")}`);
+    await load();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function giveToPeople() {
+  const a = giving;
+  if (!a) return;
+  const form = readFields("give-fields");
+  const userIDs = pickedPeople(document.getElementById("give-fields"));
+  if (!userIDs.length) { toast("Pick at least one person", true); return; }
+  try {
+    const data = await gql(
+      `mutation($input: AssignAttributeInput!) {
+         assignAttribute(input: $input) { userID }
+       }`,
+      { input: { attributeID: a.id, userIDs, value: initialValue(a.valueType, form.value) } }
+    );
+    toast(`Given to ${data.assignAttribute.map((x) => personName(x.userID)).join(", ")}`);
+    await load();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+// A new value needs a shape the attribute accepts straight away: the server
 // refuses a mismatch, and refusing here first says so in fewer steps.
 function initialValue(type, raw) {
   switch (type) {
@@ -603,16 +936,27 @@ function initialValue(type, raw) {
 
 // ---- wiring ----------------------------------------------------------------
 
-document.getElementById("add").addEventListener("click", () => openEditor(null));
+document.getElementById("add").addEventListener("click", () => openAttributeEditor(null));
 
 document.getElementById("editor").addEventListener("close", (e) => {
-  if (e.target.returnValue === "save") save();
-  editing = null;
+  if (e.target.returnValue === "save") saveAttribute();
+  else if (e.target.returnValue === "delete" && editingAttribute) removeAttribute(editingAttribute);
+  editingAttribute = null;
+});
+
+document.getElementById("value-editor").addEventListener("close", (e) => {
+  if (e.target.returnValue === "save") saveValueRules();
+  editingValue = null;
 });
 
 document.getElementById("copier").addEventListener("close", (e) => {
   if (e.target.returnValue === "copy") copyToPeople();
   copying = null;
+});
+
+document.getElementById("give").addEventListener("close", (e) => {
+  if (e.target.returnValue === "give") giveToPeople();
+  giving = null;
 });
 
 document.getElementById("sync").addEventListener("click", async (e) => {
@@ -628,4 +972,4 @@ document.getElementById("sync").addEventListener("click", async (e) => {
   }
 });
 
-load().catch((e) => toast(e.message, true));
+loadVocabularies().then(load).catch((e) => toast(e.message, true));
