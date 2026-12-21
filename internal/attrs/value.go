@@ -1,6 +1,7 @@
 package attrs
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/davehornigan/hassio-attributes/ent"
@@ -76,17 +77,72 @@ func Check(vt attribute.ValueType, stored map[string]interface{}) error {
 	return nil
 }
 
+// describe names a value the way the person writing the mutation thinks of
+// it. The Go type is no help to them: "json.Number" says nothing about what
+// they typed, and a reader who sees it goes looking for a bug in their own
+// payload.
 func describe(v interface{}) string {
-	if v == nil {
+	switch v.(type) {
+	case nil:
 		return "nothing"
+	case bool:
+		return "a bool"
+	case json.Number, int, int64, float64:
+		return "a number"
+	case string:
+		return "a string"
+	case map[string]interface{}:
+		return "an object"
+	case []interface{}:
+		return "a list"
 	}
-	return fmt.Sprintf("%T", v)
+	return fmt.Sprintf("a %T", v)
+}
+
+// fromJSON turns what the GraphQL layer decodes into the plain Go values the
+// rest of the code works with.
+//
+// gqlgen reads a request body with json.Decoder.UseNumber, so every number
+// inside an Any argument arrives as a json.Number, which is a string
+// underneath. It fails every numeric check and, left alone, would be written
+// to the database as the value of a number attribute without ever being one.
+// A number written inline in the query text is parsed by gqlparser instead and
+// arrives as int64 or float64, which is why the same mutation worked spelled
+// one way and failed spelled the other.
+func fromJSON(v interface{}) interface{} {
+	switch t := v.(type) {
+	case json.Number:
+		// Whole numbers stay whole: 30 should not come back out as 30.0.
+		if i, err := t.Int64(); err == nil {
+			return i
+		}
+		if f, err := t.Float64(); err == nil {
+			return f
+		}
+		return t.String()
+	case map[string]interface{}:
+		// A json attribute keeps the whole object, numbers nested in it
+		// included.
+		out := make(map[string]interface{}, len(t))
+		for k, item := range t {
+			out[k] = fromJSON(item)
+		}
+		return out
+	case []interface{}:
+		out := make([]interface{}, len(t))
+		for i, item := range t {
+			out[i] = fromJSON(item)
+		}
+		return out
+	}
+	return v
 }
 
 // Store is the other side of Value: it wraps what the API takes in into the
 // shape the database keeps. Callers pass the value itself; that it is stored
 // under a "value" key is nobody else's business.
 func Store(vt attribute.ValueType, value interface{}) (map[string]interface{}, error) {
+	value = fromJSON(value)
 	if vt == attribute.ValueTypeJSON {
 		object, ok := value.(map[string]interface{})
 		if !ok {

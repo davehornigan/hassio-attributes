@@ -1,7 +1,9 @@
 package attrs
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/davehornigan/hassio-attributes/ent"
@@ -128,5 +130,105 @@ func TestUnsetFlagsFollowTheDefaults(t *testing.T) {
 				t.Errorf("writable: got %v, want %v", got, tc.writ)
 			}
 		})
+	}
+}
+
+// decoded mimics the only path an Any argument ever takes into Store: gqlgen
+// reads the request body with json.Decoder.UseNumber, so the values here are
+// exactly what a resolver is handed, json.Number and all.
+func decoded(t *testing.T, raw string) interface{} {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	var v interface{}
+	if err := dec.Decode(&v); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	return v
+}
+
+// Every type, taken the way the API really takes it. A number used to be
+// refused here as "not a number" — it arrived as a json.Number, which is a
+// string underneath — while the same mutation written with the number inline
+// in the query text went through, because that one is parsed by gqlparser and
+// never meets the json decoder.
+func TestStoreTakesWhatTheRequestDecoderProduces(t *testing.T) {
+	for name, tc := range map[string]struct {
+		vt   attribute.ValueType
+		raw  string
+		want interface{}
+		ok   bool
+	}{
+		"number gets a whole number":   {attribute.ValueTypeNumber, `30`, int64(30), true},
+		"number gets a fraction":       {attribute.ValueTypeNumber, `30.5`, 30.5, true},
+		"number gets a negative":       {attribute.ValueTypeNumber, `-120`, int64(-120), true},
+		"number gets zero":             {attribute.ValueTypeNumber, `0`, int64(0), true},
+		"number refuses a string":      {attribute.ValueTypeNumber, `"30"`, nil, false},
+		"number refuses a bool":        {attribute.ValueTypeNumber, `true`, nil, false},
+		"number refuses nothing":       {attribute.ValueTypeNumber, `null`, nil, false},
+		"bool gets a bool":             {attribute.ValueTypeBool, `false`, false, true},
+		"bool refuses a number":        {attribute.ValueTypeBool, `1`, nil, false},
+		"bool refuses the word":        {attribute.ValueTypeBool, `"true"`, nil, false},
+		"string gets a string":         {attribute.ValueTypeString, `"hi"`, "hi", true},
+		"string gets an empty string":  {attribute.ValueTypeString, `""`, "", true},
+		"string refuses a number":      {attribute.ValueTypeString, `30`, nil, false},
+		"time gets a clock":            {attribute.ValueTypeTime, `"21:00:00"`, "21:00:00", true},
+		"time fills in the seconds":    {attribute.ValueTypeTime, `"21:00"`, "21:00:00", true},
+		"time drops the offset":        {attribute.ValueTypeTime, `"22:30:00+03:00"`, "22:30:00", true},
+		"time refuses a number":        {attribute.ValueTypeTime, `2100`, nil, false},
+		"date gets a date":             {attribute.ValueTypeDate, `"2026-12-20"`, "2026-12-20", true},
+		"date cuts a moment down":      {attribute.ValueTypeDate, `"2026-12-20T23:30:00+10:00"`, "2026-12-20", true},
+		"date refuses a clock":         {attribute.ValueTypeDate, `"21:00:00"`, nil, false},
+		"datetime converts to UTC":     {attribute.ValueTypeDatetime, `"2026-12-28T18:00:00+03:00"`, "2026-12-28T15:00:00Z", true},
+		"datetime refuses a bare time": {attribute.ValueTypeDatetime, `"21:00:00"`, nil, false},
+		"datetime refuses a number":    {attribute.ValueTypeDatetime, `1766937600`, nil, false},
+		"json refuses a bare number":   {attribute.ValueTypeJSON, `30`, nil, false},
+		"auto takes a number":          {attribute.ValueTypeAuto, `30`, int64(30), true},
+		"auto takes a string":          {attribute.ValueTypeAuto, `"whatever"`, "whatever", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stored, err := Store(tc.vt, decoded(t, tc.raw))
+			if (err == nil) != tc.ok {
+				t.Fatalf("want ok=%v, got err=%v", tc.ok, err)
+			}
+			if !tc.ok {
+				return
+			}
+			if got := Value(tc.vt, stored); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A json attribute keeps the whole object, so the numbers inside it have to be
+// unwrapped too: a json.Number left in place is written to the column as a
+// number but comes back out of it as one only by luck of the serialiser.
+func TestStoreUnwrapsNumbersNestedInJSON(t *testing.T) {
+	stored, err := Store(attribute.ValueTypeJSON,
+		decoded(t, `{"minutes": 30, "ratio": 1.5, "deep": {"n": 7}, "list": [1, "two"]}`))
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	want := map[string]interface{}{
+		"minutes": int64(30),
+		"ratio":   1.5,
+		"deep":    map[string]interface{}{"n": int64(7)},
+		"list":    []interface{}{int64(1), "two"},
+	}
+	if !reflect.DeepEqual(stored, want) {
+		t.Errorf("got %#v, want %#v", stored, want)
+	}
+}
+
+// The person reading the error wrote a mutation, not Go. "json.Number" sends
+// them looking for a bug in their own payload.
+func TestErrorsNameTypesTheWayPeopleWriteThem(t *testing.T) {
+	_, err := Store(attribute.ValueTypeNumber, decoded(t, `"30"`))
+	if err == nil {
+		t.Fatal("a string was accepted as a number")
+	}
+	if got := err.Error(); !strings.Contains(got, "a string") || strings.Contains(got, "json.") {
+		t.Errorf("got %q, want it to say it got a string", got)
 	}
 }
