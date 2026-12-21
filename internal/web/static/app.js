@@ -141,6 +141,7 @@ function renderRow(a) {
   meta.append(raw);
 
   meta.append(button("settings", () => openEditor(a), "link"));
+  meta.append(button("copy", () => openCopier(a), "link"));
   meta.append(button("delete", () => remove(a), "link"));
 
   left.append(name, meta);
@@ -157,16 +158,35 @@ function tag(text) {
 
 // control builds the editor the type deserves: a switch for a flag, a clock
 // for a time. A text box for everything would be fewer lines and worse.
+//
+// Nothing here writes on its own. A control that saved as it was touched sent
+// every step on the way to the value meant: a number scrolled from 30 to 300
+// wrote 30 first, and a digit typed by mistake was in Home Assistant before
+// it could be taken back. The Save button appears once something changed and
+// goes away once it is written.
 function control(a) {
   const box = document.createElement("div");
   box.className = "control";
 
-  const write = async (value) => {
+  const save = button("Save", () => commit(), "save");
+  save.hidden = true;
+  const touched = () => { save.hidden = false; };
+
+  // read is filled in by whichever control the type gets below.
+  let read = () => a.value;
+
+  const commit = async () => {
     const m = MUTATOR[a.valueType];
     if (!m) {
       toast(`A ${a.valueType} value cannot be edited here`, true);
       return;
     }
+    const value = read();
+    if (value === null || value === undefined || value === "") {
+      toast("Nothing to save", true);
+      return;
+    }
+    save.disabled = true;
     try {
       const data = await gql(
         `mutation($u: String!, $n: String!, $v: ${argType(a.valueType)}!) {
@@ -175,14 +195,26 @@ function control(a) {
         { u: a.userID, n: a.attributeName, v: value }
       );
       a.value = data[m.name].value;
+      save.hidden = true;
       toast("Saved");
     } catch (e) {
       toast(e.message, true);
       // The server refused, so the row still holds the old value: redraw
       // rather than leave the control showing something that was not saved.
       renderList();
+    } finally {
+      save.disabled = false;
     }
   };
+
+  // Enter saves, for the same reason every other form does it.
+  const onEnter = (input) =>
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commit();
+      }
+    });
 
   switch (a.valueType) {
     case "bool": {
@@ -191,7 +223,8 @@ function control(a) {
       const input = document.createElement("input");
       input.type = "checkbox";
       input.checked = a.value === true;
-      input.addEventListener("change", () => write(input.checked));
+      input.addEventListener("change", touched);
+      read = () => input.checked;
       const slider = document.createElement("span");
       slider.className = "slider";
       label.append(input, slider);
@@ -200,12 +233,14 @@ function control(a) {
     }
     case "number": {
       const input = numberInput(a);
+      read = () => (input.value === "" ? null : Number(input.value));
+      input.addEventListener("input", touched);
+      onEnter(input);
       box.append(
         button("−", () => adjust(a, -step(a)), "ghost"),
         input,
         button("+", () => adjust(a, step(a)), "ghost")
       );
-      input.addEventListener("change", () => write(Number(input.value)));
       break;
     }
     case "time":
@@ -216,7 +251,9 @@ function control(a) {
         : a.valueType === "date" ? "date" : "datetime-local";
       if (a.valueType === "time") input.step = 1;
       input.value = forInput(a);
-      input.addEventListener("change", () => input.value && write(fromInput(a, input.value)));
+      read = () => (input.value ? fromInput(a, input.value) : null);
+      input.addEventListener("input", touched);
+      onEnter(input);
       box.append(input);
       break;
     }
@@ -225,16 +262,20 @@ function control(a) {
       span.className = "meta";
       span.textContent = "object";
       box.append(span);
-      break;
+      return box;
     }
     default: {
       const input = document.createElement("input");
       input.type = "text";
       input.value = a.value ?? "";
-      input.addEventListener("change", () => write(input.value));
+      read = () => input.value;
+      input.addEventListener("input", touched);
+      onEnter(input);
       box.append(input);
     }
   }
+
+  box.append(save);
   return box;
 }
 
@@ -257,7 +298,10 @@ function step(a) {
 }
 
 // adjust, not set: two people pressing + at the same moment must both count,
-// and the server settles that under a row lock.
+// and the server settles that under a row lock. It writes straight away on
+// purpose, unlike the field beside it — "add five" is a whole instruction,
+// while a half-typed number is not, and holding it back would mean sending
+// the sum this page worked out instead of the one the row really holds.
 async function adjust(a, delta) {
   try {
     const data = await gql(
@@ -315,7 +359,7 @@ function openEditor(a) {
 
   if (!a) {
     fields.append(
-      select("userID", "Person", people.map((p) => [p.externalID, p.displayName || p.slug || p.externalID])),
+      peoplePicker("Who gets it", current === null ? [] : [current]),
       text("attributeName", "Attribute name", "", "sleep_time"),
       select("valueType", "Type", TYPES.map((t) => [t, t])),
       text("value", "Initial value", "", "21:00:00")
@@ -398,9 +442,94 @@ function flags(a) {
   return wrap;
 }
 
+// A list of checkboxes, not a multi-select: a browser's multi-select hides
+// how many are picked behind a scroll, and picking several there means
+// knowing to hold a modifier.
+function peoplePicker(label, checked = [], exclude = []) {
+  const wrap = document.createElement("fieldset");
+  wrap.className = "people-picker";
+  const legend = document.createElement("legend");
+  legend.textContent = label;
+  wrap.append(legend);
+
+  const shown = people.filter((p) => !exclude.includes(p.externalID));
+  if (!shown.length) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = "Everybody has this one already.";
+    wrap.append(p);
+    return wrap;
+  }
+
+  for (const person of shown) {
+    const l = document.createElement("label");
+    l.className = "check";
+    const i = document.createElement("input");
+    i.type = "checkbox";
+    i.name = "person";
+    i.value = person.externalID;
+    i.checked = checked.includes(person.externalID);
+    l.append(i, document.createTextNode(person.displayName || person.slug || person.externalID));
+    wrap.append(l);
+  }
+  return wrap;
+}
+
+function pickedPeople(root) {
+  return [...root.querySelectorAll('input[name="person"]:checked')].map((i) => i.value);
+}
+
+// ---- copying ---------------------------------------------------------------
+
+let copying = null;
+
+function openCopier(a) {
+  copying = a;
+  document.getElementById("copier-title").textContent =
+    `Copy ${a.displayName || titleCase(a.attributeName)}`;
+  const body = document.getElementById("copier-fields");
+  body.replaceChildren();
+
+  const note = document.createElement("p");
+  note.className = "meta";
+  note.textContent = `From ${personName(a.userID)}, with its settings and its current value.`;
+  // People who already have an attribute by this name cannot get a second
+  // one, so they are not offered: the server would refuse the whole copy.
+  const taken = attributes
+    .filter((x) => x.attributeName === a.attributeName)
+    .map((x) => x.userID);
+  body.append(note, peoplePicker("Copy to", [], taken));
+
+  document.getElementById("copier").showModal();
+}
+
+async function copyToPeople() {
+  const a = copying;
+  if (!a) return;
+  const userIDs = pickedPeople(document.getElementById("copier-fields"));
+  if (!userIDs.length) {
+    toast("Pick at least one person", true);
+    return;
+  }
+  try {
+    const data = await gql(
+      `mutation($id: ID!, $userIDs: [String!]!) {
+         copyAttributeToUsers(id: $id, userIDs: $userIDs) { id userID }
+       }`,
+      { id: a.id, userIDs }
+    );
+    const made = data.copyAttributeToUsers.map((x) => personName(x.userID));
+    toast(`Copied to ${made.join(", ")}`);
+    await load();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
 function readEditor() {
   const out = {};
   for (const el of document.querySelectorAll("#editor-fields input, #editor-fields select")) {
+    if (el.name === "person") continue; // read separately, several at a time
     const raw = el.value.trim();
     if (el.type === "number") {
       out[el.name] = raw === "" ? null : Number(raw);
@@ -437,16 +566,23 @@ async function save() {
       toast("Settings saved");
     } else {
       if (!form.attributeName) { toast("An attribute needs a name", true); return; }
-      await gql(
-        `mutation($input: CreateAttributeInput!, $value: Any!) {
-           createAttribute(input: $input, value: $value) { id }
+      const userIDs = pickedPeople(document.getElementById("editor-fields"));
+      if (!userIDs.length) { toast("Pick at least one person", true); return; }
+      // The same mutation for one person as for ten: the server writes them
+      // in one transaction, so a name already taken by the third person
+      // leaves the first two uncreated rather than half a set to clean up.
+      const data = await gql(
+        `mutation($input: CreateAttributeForUsersInput!, $value: Any!) {
+           createAttributeForUsers(input: $input, value: $value) { id }
          }`,
         {
-          input: { ...settings, userID: form.userID, attributeName: form.attributeName, valueType: form.valueType },
+          input: { ...settings, userIDs, attributeName: form.attributeName, valueType: form.valueType },
           value: initialValue(form.valueType, form.value),
         }
       );
-      toast("Created");
+      toast(data.createAttributeForUsers.length > 1
+        ? `Created for ${data.createAttributeForUsers.length} people`
+        : "Created");
     }
     await load();
   } catch (e) {
@@ -472,6 +608,11 @@ document.getElementById("add").addEventListener("click", () => openEditor(null))
 document.getElementById("editor").addEventListener("close", (e) => {
   if (e.target.returnValue === "save") save();
   editing = null;
+});
+
+document.getElementById("copier").addEventListener("close", (e) => {
+  if (e.target.returnValue === "copy") copyToPeople();
+  copying = null;
 });
 
 document.getElementById("sync").addEventListener("click", async (e) => {

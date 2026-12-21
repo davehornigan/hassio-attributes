@@ -181,3 +181,49 @@ menu { display: flex; justify-content: flex-end; gap: .5rem; padding: 1.1rem 0 0
   .row { grid-template-columns: 1fr; }
   .control { justify-self: start; }
 }
+
+/* The people picker: a column of checkboxes that reads as one field. */
+.people-picker {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem 0.8rem;
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.2rem;
+}
+
+.people-picker legend {
+  font-size: 0.8rem;
+  color: var(--muted);
+  padding: 0 0.3rem;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.check input {
+  width: auto;
+  margin: 0;
+}
+
+/* Save sits with the control it saves, and is only there while there is
+   something to save. */
+button.save {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 0.35rem 0.7rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+button.save[hidden] { display: none; }
+
+button.save:disabled { opacity: 0.6; cursor: default; }
