@@ -9,9 +9,11 @@ import (
 	"fmt"
 
 	"github.com/davehornigan/hassio-attributes/ent"
+	"github.com/davehornigan/hassio-attributes/ent/attribute"
 	"github.com/davehornigan/hassio-attributes/ent/attributevalue"
 	"github.com/davehornigan/hassio-attributes/internal/attrs"
 	"github.com/davehornigan/hassio-attributes/internal/helpers"
+	"github.com/google/uuid"
 )
 
 // CreateAttribute is the resolver for the createAttribute field.
@@ -79,18 +81,31 @@ func (r *mutationResolver) AssignAttribute(ctx context.Context, input AssignAttr
 	if err != nil {
 		return nil, err
 	}
-	// Checked once, before the transaction opens: the value is the same for
-	// everybody, so a wrong one is wrong for everybody.
-	stored, err := attrs.Store(a.ValueType, input.Value)
-	if err != nil {
-		return nil, err
+	// No value given: everybody named follows the attribute's default, and
+	// keeps following it when it changes. Without a default there would be
+	// nothing to publish, so that is refused here rather than becoming a
+	// row of entities with nothing to show.
+	var stored map[string]interface{}
+	if input.Value == nil {
+		if len(a.DefaultValue) == 0 {
+			return nil, fmt.Errorf("%s has no default, so a starting value is needed", a.Name)
+		}
+	} else {
+		// Checked once, before the transaction opens: the value is the same
+		// for everybody, so a wrong one is wrong for everybody.
+		stored, err = attrs.Store(a.ValueType, input.Value)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return r.createForUsers(ctx, a, input.UserIDs, func(c *ent.AttributeValueClient, userID string) *ent.AttributeValueCreate {
 		create := c.Create().
 			SetUserID(userID).
-			SetAttributeID(a.ID).
-			SetJSONValue(stored)
+			SetAttributeID(a.ID)
+		if stored != nil {
+			create = create.SetJSONValue(stored)
+		}
 		if input.Exposed != nil {
 			create = create.SetExposed(*input.Exposed)
 		}
@@ -118,12 +133,35 @@ func (r *mutationResolver) UnassignAttribute(ctx context.Context, id string) (*e
 }
 
 // UpdateAttributeValue is the resolver for the updateAttributeValue field.
-func (r *mutationResolver) UpdateAttributeValue(ctx context.Context, id string, input ent.UpdateAttributeValueInput) (*ent.AttributeValue, error) {
+func (r *mutationResolver) UpdateAttributeValue(ctx context.Context, id string, input ent.UpdateAttributeValueInput, clearValue *bool) (*ent.AttributeValue, error) {
 	uid, err := helpers.UUIDFromString(id)
 	if err != nil {
 		return nil, err
 	}
-	return r.Client.AttributeValue.UpdateOneID(*uid).SetInput(input).Save(ctx)
+	update := r.Client.AttributeValue.UpdateOneID(*uid).SetInput(input)
+	if clearValue != nil && *clearValue {
+		if err := r.canFollowTheDefault(ctx, *uid); err != nil {
+			return nil, err
+		}
+		update = update.ClearJSONValue()
+	}
+	return update.Save(ctx)
+}
+
+// canFollowTheDefault refuses to take a value away when there is nothing to
+// fall back to. The entity would stay in Home Assistant with nothing to
+// show, which reads as a broken sensor rather than as a choice somebody made.
+func (r *mutationResolver) canFollowTheDefault(ctx context.Context, id uuid.UUID) error {
+	a, err := r.Client.Attribute.Query().
+		Where(attribute.HasValuesWith(attributevalue.ID(id))).
+		Only(ctx)
+	if err != nil {
+		return err
+	}
+	if len(a.DefaultValue) == 0 {
+		return fmt.Errorf("%s has no default to fall back to", a.Name)
+	}
+	return nil
 }
 
 // AdjustNumberAttribute is the resolver for the adjustNumberAttribute field.

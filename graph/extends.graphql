@@ -11,10 +11,11 @@ scalar Any
 
 extend type Attribute {
     """
-    What a person holds when they have no value of their own, shaped by
-    valueType the same way a value is. An attribute with a default is
-    published to everybody; one without it reaches only the people who have
-    been given a value.
+    What somebody given this attribute holds until a value is written for
+    them, shaped by valueType the same way a value is. It stands in for
+    their value rather than replacing the need to be given the attribute:
+    an attribute reaches only the people it was given to, default or no
+    default. Changing it moves everybody still following it.
     """
     defaultValue: Any
 }
@@ -24,8 +25,17 @@ extend type AttributeValue {
     The value itself, shaped by the attribute's valueType: a boolean, a
     number, a string, or an object for a composite type. Prefer it to
     jsonValue, which wraps everything in {"value": ...}.
+
+    The attribute's default when nobody has written a value here — which is
+    what Home Assistant is being published, so it is what this field says.
+    See usesDefault to tell the two apart.
     """
     value: Any
+    """
+    Whether the value above is the attribute's default standing in, rather
+    than something written for this person.
+    """
+    usesDefault: Boolean!
     """
     Whether this copy is published to Home Assistant, after the person's own
     exposed and the attribute's have both been consulted. The two fields say

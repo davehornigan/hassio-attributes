@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,17 +53,13 @@ type Publisher struct {
 	// config for. Retracting is eight messages per pair, one per component,
 	// so it is only worth sending for a pair that was really out there.
 	live map[string]bool
-	// swept says the first reconcile has run. Until it has, nothing is known
-	// about what a previous process left in the broker, so that one pass
-	// retracts every pair that should not exist.
-	swept bool
 }
 
 // commandTarget is the person and the attribute behind a command topic.
 //
-// Not a value id: a person who has no value of their own is still published
-// the attribute's default, and their entity is writable like everybody
-// else's. The first command from Home Assistant is what creates their row.
+// Not a value id: the row behind an entity is read again on every command
+// anyway, and addressing it by the pair the topic is built from needs no
+// index of ids kept in step with the database.
 type commandTarget struct {
 	user string
 	attr uuid.UUID
@@ -176,81 +173,73 @@ func (p *Publisher) Reconcile(ctx context.Context) error {
 	// Device names live in the users table, filled by the Home Assistant sync.
 	p.refreshNames(ctx)
 
-	definitions, err := p.db.Attribute.Query().All(ctx)
-	if err != nil {
-		return fmt.Errorf("load attributes: %w", err)
-	}
-	values, err := p.db.AttributeValue.Query().All(ctx)
+	values, err := p.db.AttributeValue.Query().WithAttribute().All(ctx)
 	if err != nil {
 		return fmt.Errorf("load attribute values: %w", err)
 	}
 
-	own := make(map[string]*ent.AttributeValue, len(values))
-	holders := make([]string, 0, len(values))
+	given := make(map[string]bool, len(values))
+	var exposed int
 	for _, v := range values {
-		own[pairKey(v.UserID, v.AttributeID)] = v
-		holders = append(holders, v.UserID)
-	}
-	people := p.everyone(ctx, holders...)
-
-	var published, exposed int
-	for _, a := range definitions {
-		for _, userID := range people {
-			v := own[pairKey(userID, a.ID)]
-			// Nothing of their own and nothing to stand in for it: this
-			// person has no entity for this attribute. Retracted only if
-			// this process published one, or if nothing is known yet about
-			// what an earlier one left behind.
-			if v == nil && !hasDefault(a) {
-				if p.wasLive(userID, a.Name) {
-					if err := p.retractKey(ctx, userID, a.Name); err != nil {
-						p.log.WithError(err).WithField("attribute", a.Name).
-							Warn("mqtt: retract failed")
-					}
-				}
-				continue
-			}
-			published++
-			h := held{user: userID, a: a, v: v}
-			if !p.publishesTo(userID) || !attrs.Exposed(h.v, h.a) {
-				if err := p.retractKey(ctx, userID, a.Name); err != nil {
-					p.log.WithError(err).WithField("attribute", a.Name).
-						Warn("mqtt: retract failed")
-				}
-				continue
-			}
-			if err := p.PublishValue(ctx, h); err != nil {
-				p.log.WithError(err).WithField("attribute", a.Name).
-					Error("mqtt: publish failed")
-				continue
-			}
+		h, err := hold(v)
+		if err != nil {
+			p.log.WithError(err).Warn("mqtt: skipping a value with no attribute")
+			continue
+		}
+		given[topicKey(h.userID(), h.name())] = true
+		if err := p.mirror(ctx, h); err != nil {
+			p.log.WithError(err).WithField("attribute", h.name()).
+				Error("mqtt: publish failed")
+			continue
+		}
+		if p.publishesTo(h.userID()) && attrs.Exposed(h.v, h.a) && h.publishable() {
 			exposed++
 		}
 	}
-	p.mu.Lock()
-	p.swept = true
-	p.mu.Unlock()
+
+	// What this process published and nothing gives anybody any more: the
+	// attribute was taken away, or the person was. Only what it published
+	// itself — an entity left behind by an earlier process is invisible
+	// from here, which is why a delete retracts before the row is gone.
+	for _, key := range p.publishedKeys() {
+		if given[key] {
+			continue
+		}
+		userID, name := splitKey(key)
+		if err := p.retractKey(ctx, userID, name); err != nil {
+			p.log.WithError(err).WithField("attribute", name).
+				Warn("mqtt: retract failed")
+		}
+	}
 
 	p.log.WithFields(logrus.Fields{
-		"attributes": len(definitions),
-		"values":     len(values),
-		"total":      published,
-		"exposed":    exposed,
+		"given":   len(values),
+		"exposed": exposed,
 	}).Info("mqtt: reconciled")
 	return nil
+}
+
+// publishedKeys is every pair this process has an entity out for, copied so
+// the retractions that follow can take the lock themselves.
+func (p *Publisher) publishedKeys() []string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	keys := make([]string, 0, len(p.live))
+	for key, live := range p.live {
+		if live {
+			keys = append(keys, key)
+		}
+	}
+	return keys
 }
 
 func pairKey(userID string, attrID uuid.UUID) string { return userID + "\x00" + attrID.String() }
 
 func topicKey(userID, attrName string) string { return userID + "\x00" + attrName }
 
-// wasLive says whether retracting this pair is worth the messages: either
-// this process published it, or the first reconcile has not run yet and the
-// broker may still hold what an earlier process left.
-func (p *Publisher) wasLive(userID, attrName string) bool {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return !p.swept || p.live[topicKey(userID, attrName)]
+func splitKey(key string) (string, string) {
+	userID, name, _ := strings.Cut(key, "\x00")
+	return userID, name
 }
 
 // publishesTo says whether this person is published at all. Read from the
@@ -262,10 +251,11 @@ func (p *Publisher) publishesTo(userID string) bool {
 }
 
 // mirror puts out what this person now has of this attribute, or takes the
-// entity away when it is not published to them — because they are not
-// published at all, or because this attribute is not.
+// entity away when there is nothing to put out: they were never given the
+// attribute, nobody has said what it holds, or it is not published to them —
+// because they are not published at all, or because this attribute is not.
 func (p *Publisher) mirror(ctx context.Context, h held) error {
-	if !p.publishesTo(h.userID()) || !attrs.Exposed(h.v, h.a) {
+	if !h.publishable() || !p.publishesTo(h.userID()) || !attrs.Exposed(h.v, h.a) {
 		return p.retractKey(ctx, h.userID(), h.name())
 	}
 	return p.PublishValue(ctx, h)
@@ -280,43 +270,28 @@ func (p *Publisher) mirror(ctx context.Context, h held) error {
 func (p *Publisher) SyncUser(ctx context.Context, userID string) error {
 	p.refreshNames(ctx)
 
-	definitions, err := p.db.Attribute.Query().All(ctx)
-	if err != nil {
-		return err
-	}
 	values, err := p.db.AttributeValue.Query().
 		Where(attributevalue.UserID(userID)).
+		WithAttribute().
 		All(ctx)
 	if err != nil {
 		return err
 	}
-	own := make(map[uuid.UUID]*ent.AttributeValue, len(values))
-	for _, v := range values {
-		own[v.AttributeID] = v
-	}
 
-	published := p.publishesTo(userID)
-	for _, a := range definitions {
-		v := own[a.ID]
-		if v == nil && !hasDefault(a) {
+	for _, v := range values {
+		h, err := hold(v)
+		if err != nil {
+			p.log.WithError(err).Warn("mqtt: skipping a value with no attribute")
 			continue
 		}
-		if !published {
-			// Nothing of theirs stays behind: an entity left in Home
-			// Assistant would keep its last state forever, looking live.
-			if !p.wasLive(userID, a.Name) {
-				continue
-			}
-			if err := p.retractKey(ctx, userID, a.Name); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := p.mirror(ctx, held{user: userID, a: a, v: v}); err != nil {
+		// mirror takes the entity away when the person is not published, so
+		// nothing of theirs is left in Home Assistant keeping its last
+		// state and looking live.
+		if err := p.mirror(ctx, h); err != nil {
 			return err
 		}
 	}
-	if !published {
+	if !p.publishesTo(userID) {
 		p.log.WithField("user", userID).
 			Info("mqtt: person is not published, their entities have been retracted")
 	}
@@ -331,18 +306,15 @@ func (p *Publisher) SyncPair(ctx context.Context, userID string, attrID uuid.UUI
 	if err != nil {
 		return err
 	}
-	if !h.own() && !hasDefault(h.a) {
-		return p.retractKey(ctx, userID, h.name())
-	}
 	return p.mirror(ctx, h)
 }
 
-// SyncAttribute republishes one attribute for everybody.
+// SyncAttribute republishes one attribute for everybody given it.
 //
 // A change to the description — an icon, a bound, the house rule on exposure
 // — reaches as many entities as there are people holding it. A change to the
-// default reaches further still: everybody without a value of their own
-// either gains an entity or loses the one that was standing in.
+// default reaches the people among them who never wrote a value of their
+// own, which is what the default is for.
 func (p *Publisher) SyncAttribute(ctx context.Context, attrID uuid.UUID) error {
 	a, err := p.db.Attribute.Get(ctx, attrID)
 	if err != nil {
@@ -354,29 +326,39 @@ func (p *Publisher) SyncAttribute(ctx context.Context, attrID uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	own := make(map[string]*ent.AttributeValue, len(values))
-	holders := make([]string, 0, len(values))
-	for _, v := range values {
-		own[v.UserID] = v
-		holders = append(holders, v.UserID)
-	}
 
-	for _, userID := range p.everyone(ctx, holders...) {
-		v := own[userID]
-		if v == nil && !hasDefault(a) {
-			if !p.wasLive(userID, a.Name) {
-				continue
-			}
-			if err := p.retractKey(ctx, userID, a.Name); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := p.mirror(ctx, held{user: userID, a: a, v: v}); err != nil {
+	for _, v := range values {
+		if err := p.mirror(ctx, held{user: v.UserID, a: a, v: v}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// reachOf is what an attribute's entities are published under and everybody
+// who could have one: the people holding a value, and everybody else besides,
+// because a default reaches past the rows that exist. Read before a delete,
+// while the attribute and its values are still there to read.
+//
+// Retracting a person who never had an entity costs a few empty messages and
+// nothing else. Missing one leaves an entity in Home Assistant that nothing
+// will ever update or take away.
+func (p *Publisher) reachOf(ctx context.Context, attrID uuid.UUID) (string, []string) {
+	a, err := p.db.Attribute.Get(ctx, attrID)
+	if err != nil {
+		p.log.WithError(err).Warn("mqtt: cannot read the attribute being deleted")
+		return "", nil
+	}
+	values, err := p.db.AttributeValue.Query().
+		Where(attributevalue.AttributeID(attrID)).All(ctx)
+	if err != nil {
+		p.log.WithError(err).Warn("mqtt: cannot read who holds the attribute being deleted")
+	}
+	holders := make([]string, 0, len(values))
+	for _, v := range values {
+		holders = append(holders, v.UserID)
+	}
+	return a.Name, p.everyone(ctx, holders...)
 }
 
 // everyone is every person an attribute can reach: those Home Assistant has
@@ -387,8 +369,19 @@ func (p *Publisher) everyone(ctx context.Context, also ...string) []string {
 	if err != nil {
 		p.log.WithError(err).Warn("mqtt: cannot load users, publishing only to people holding a value")
 	}
-	seen := make(map[string]bool, len(users)+len(also))
-	people := make([]string, 0, len(users)+len(also))
+	known := make([]string, 0, len(users))
+	for _, u := range users {
+		known = append(known, u.ExternalID)
+	}
+	return mergePeople(known, also...)
+}
+
+// mergePeople is one list of people out of two, in a stable order and
+// without repeats: those Home Assistant knows about first, then anybody else
+// who turned up holding a value.
+func mergePeople(known []string, also ...string) []string {
+	seen := make(map[string]bool, len(known)+len(also))
+	people := make([]string, 0, len(known)+len(also))
 	add := func(id string) {
 		if id == "" || seen[id] {
 			return
@@ -396,8 +389,8 @@ func (p *Publisher) everyone(ctx context.Context, also ...string) []string {
 		seen[id] = true
 		people = append(people, id)
 	}
-	for _, u := range users {
-		add(u.ExternalID)
+	for _, id := range known {
+		add(id)
 	}
 	for _, id := range also {
 		add(id)
@@ -522,30 +515,27 @@ func (p *Publisher) handleCommand(ctx context.Context, msg *paho.Publish) error 
 		return err
 	}
 
-	// A person who was following the attribute's default now has an opinion,
-	// so this is the write that gives them a row of their own. Publishing is
-	// suppressed on the write and done by hand below, which is what makes
-	// optimistic:false honest.
-	if h.own() {
-		updated, err := p.db.AttributeValue.UpdateOneID(h.v.ID).SetJSONValue(next).Save(WithoutPublish(ctx))
-		if err != nil {
-			return fmt.Errorf("store value: %w", err)
-		}
-		// The update returns the row without its edges; the attribute has
-		// not changed, so it is carried over rather than read again.
-		updated.Edges.Attribute = h.a
-		h.v = updated
-	} else {
-		created, err := p.db.AttributeValue.Create().
-			SetUserID(h.userID()).
-			SetAttributeID(h.a.ID).
-			SetJSONValue(next).
-			Save(WithoutPublish(ctx))
-		if err != nil {
-			return fmt.Errorf("store value: %w", err)
-		}
-		created.Edges.Attribute = h.a
-		h.v = created
+	// The entity exists because somebody was given the attribute, so there
+	// is always a row behind it. A command arriving for anybody else is a
+	// topic left over from an entity that should be gone.
+	if !h.bound() {
+		return fmt.Errorf("%s was not given %s", h.userID(), h.name())
+	}
+
+	// Whether this is their first answer or their hundredth, it goes in the
+	// same row; a default standing in until now simply stops standing in.
+	// Publishing is suppressed on the write and done by hand below, which is
+	// what makes optimistic:false honest.
+	first := !h.own()
+	updated, err := p.db.AttributeValue.UpdateOneID(h.v.ID).SetJSONValue(next).Save(WithoutPublish(ctx))
+	if err != nil {
+		return fmt.Errorf("store value: %w", err)
+	}
+	// The update returns the row without its edges; the attribute has not
+	// changed, so it is carried over rather than read again.
+	updated.Edges.Attribute = h.a
+	h.v = updated
+	if first {
 		p.log.WithFields(logrus.Fields{
 			"attribute": h.name(),
 			"user":      h.userID(),
@@ -565,8 +555,8 @@ func (p *Publisher) handleCommand(ctx context.Context, msg *paho.Publish) error 
 	return p.publish(ctx, p.topics.state(h.userID(), h.name()), state, true)
 }
 
-// heldBy reads what one person has of one attribute: their own value, or the
-// attribute standing in for it with its default.
+// heldBy reads what one person has of one attribute: the row giving it to
+// them, or nothing when they were never given it.
 func (p *Publisher) heldBy(ctx context.Context, userID string, attrID uuid.UUID) (held, error) {
 	a, err := p.db.Attribute.Get(ctx, attrID)
 	if err != nil {
@@ -580,7 +570,7 @@ func (p *Publisher) heldBy(ctx context.Context, userID string, attrID uuid.UUID)
 		v.Edges.Attribute = a
 		return held{user: userID, a: a, v: v}, nil
 	case ent.IsNotFound(err):
-		return standIn(userID, a), nil
+		return unbound(userID, a), nil
 	default:
 		return held{}, fmt.Errorf("load attribute value: %w", err)
 	}

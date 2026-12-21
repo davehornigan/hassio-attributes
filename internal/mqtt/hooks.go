@@ -100,9 +100,10 @@ func (p *Publisher) ValueHook() ent.Hook {
 // now reaches every person holding the attribute, which is the whole reason
 // the description stopped being copied per person.
 //
-// A delete asks for a full reconcile instead of naming entities: the values
-// go with it by cascade, and reading them back after the fact is not
-// possible. The reconcile retracts whatever is left without a row.
+// A delete is read before it happens and retracted by name afterwards: the
+// values go with it by cascade, and a reconcile cannot help — an attribute
+// that is gone is not in the list it walks, so whatever it left in the
+// broker would sit there as a live-looking entity forever.
 func (p *Publisher) AttributeHook() ent.Hook {
 	return hook.On(func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
@@ -111,19 +112,14 @@ func (p *Publisher) AttributeHook() ent.Hook {
 				return next.Mutate(ctx, m)
 			}
 
-			// Read the copies before a delete removes them, so each entity
-			// can be retracted by name rather than guessed at afterwards.
-			var doomed [][2]string
+			// Read what the delete is about to take with it, while there
+			// is still something to read: the name the entities are
+			// published under, and everybody who could be holding one.
+			var doomedName string
+			var doomedPeople []string
 			if am.Op().Is(ent.OpDelete | ent.OpDeleteOne) {
 				if id, exists := am.ID(); exists {
-					if values, err := p.db.AttributeValue.Query().
-						Where(attributevalue.AttributeID(id)).WithAttribute().All(ctx); err == nil {
-						for _, v := range values {
-							if h, err := hold(v); err == nil {
-								doomed = append(doomed, [2]string{h.userID(), h.name()})
-							}
-						}
-					}
+					doomedName, doomedPeople = p.reachOf(ctx, id)
 				}
 			}
 
@@ -132,18 +128,13 @@ func (p *Publisher) AttributeHook() ent.Hook {
 				return value, err
 			}
 
-			if len(doomed) > 0 {
+			if doomedName != "" && len(doomedPeople) > 0 {
 				p.async(func(bg context.Context) error {
-					for _, pair := range doomed {
-						if err := p.announce(bg, changeEvent{
-							UserID:        pair[0],
-							AttributeName: pair[1],
-							Deleted:       true,
-						}); err != nil {
-							return err
-						}
-					}
-					return nil
+					return p.announce(bg, changeEvent{
+						AttributeName: doomedName,
+						Users:         doomedPeople,
+						Deleted:       true,
+					})
 				})
 				return value, nil
 			}

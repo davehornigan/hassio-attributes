@@ -9,18 +9,20 @@ import (
 
 	"github.com/davehornigan/hassio-attributes/ent"
 	"github.com/davehornigan/hassio-attributes/ent/attribute"
+	"github.com/davehornigan/hassio-attributes/internal/attrs"
 )
 
-// held is what one person has of an attribute: the attribute itself, and
-// either the row carrying their own value or nothing, in which case the
-// attribute's default stands in for it. Publishing needs both halves — the
-// topics come from the person and the name, the rendering from the type —
-// and they live in two tables, so they travel together.
+// held is what one person has of an attribute: the attribute itself and the
+// row giving it to them. Publishing needs both halves — the topics come from
+// the person and the name, the rendering from the type — and they live in
+// two tables, so they travel together.
 type held struct {
 	user string
 	a    *ent.Attribute
-	// v is nil when this person has no value of their own and the
-	// attribute's default is what gets published.
+	// v is the row giving this person the attribute. Nil means they were
+	// never given it, and nothing of it is published to them. The row's own
+	// value may still be empty, and then the attribute's default is what
+	// gets published.
 	v *ent.AttributeValue
 }
 
@@ -41,33 +43,32 @@ func heldValue(v *ent.AttributeValue, a *ent.Attribute) held {
 	return held{user: v.UserID, a: a, v: v}
 }
 
-// standIn is what a person has of an attribute they were never given: its
-// default. Only worth publishing when there is a default to publish — see
-// hasDefault.
-func standIn(userID string, a *ent.Attribute) held {
+// unbound is an attribute nobody gave this person. Nothing of it reaches
+// Home Assistant, and whatever used to is retracted.
+func unbound(userID string, a *ent.Attribute) held {
 	return held{user: userID, a: a}
 }
 
-// hasDefault says whether the attribute has something to show a person who
-// has no value of their own. Without one there is nothing to put in the
-// state, so such a person has no entity at all.
-func hasDefault(a *ent.Attribute) bool { return len(a.DefaultValue) > 0 }
+// bound says whether this person was given the attribute at all.
+func (h held) bound() bool { return h.v != nil }
+
+// publishable says whether there is an entity to publish: the person was
+// given the attribute, and either they wrote a value or the attribute has a
+// default to stand in until they do.
+func (h held) publishable() bool { return h.bound() && len(h.stored()) > 0 }
 
 func (h held) userID() string { return h.user }
 func (h held) name() string   { return h.a.Name }
 
 // stored is the person's own value, or the attribute's default when they
-// have none.
+// have none of their own yet.
 func (h held) stored() map[string]interface{} {
-	if h.v != nil {
-		return h.v.JSONValue
-	}
-	return h.a.DefaultValue
+	return attrs.Stored(h.v, h.a)
 }
 
-// own says whether this is the person's own value rather than the
-// attribute's default standing in for one.
-func (h held) own() bool { return h.v != nil }
+// own says whether what is published is this person's own value rather than
+// the attribute's default standing in for one.
+func (h held) own() bool { return attrs.OwnValue(h.v) }
 
 // kind is the resolved type of an attribute's value, after "auto" has been
 // worked out from the stored JSON.
@@ -194,11 +195,12 @@ func envelope(h held) ([]byte, error) {
 	// Still the id of the row that holds the value, which is what a script
 	// changing it needs; the attribute's own id travels beside it now that
 	// the description lives in its own row.
-	// Only a value of their own has a row to point at. A default has none,
-	// and a script that finds no id knows the person is following the
-	// attribute rather than holding anything.
+	// The row is always there — it is what gives this person the attribute
+	// — but its value may not be. A script reading "default": true knows
+	// the number it sees is the attribute's, and that writing here is what
+	// makes it theirs.
+	out["id"] = h.v.ID.String()
 	if h.own() {
-		out["id"] = h.v.ID.String()
 		out["updated_at"] = h.v.UpdatedAt.UTC().Format(time.RFC3339)
 	} else {
 		out["default"] = true

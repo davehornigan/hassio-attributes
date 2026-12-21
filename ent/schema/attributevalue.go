@@ -16,7 +16,9 @@ import (
 // the two settings they are allowed to differ on.
 //
 // A person without a row here simply does not have the attribute: nothing is
-// published for them, and Home Assistant never learns the entity exists.
+// published for them, and Home Assistant never learns the entity exists. A
+// row with no value of its own is still having the attribute — the
+// attribute's default is what gets published, until they write their own.
 type AttributeValue struct {
 	ent.Schema
 }
@@ -48,7 +50,13 @@ func (AttributeValue) Fields() []ent.Field {
 		// Kept out of both mutation inputs: a value is written through the
 		// typed mutators (setBoolAttribute and friends), which know what the
 		// attribute is and refuse the wrong type.
+		//
+		// Optional, because being given an attribute and having a value of
+		// your own are two different things. An empty one says this person
+		// takes whatever the attribute's default says, today and after it
+		// changes; writing to them is what makes the value theirs.
 		field.JSON("json_value", map[string]interface{}{}).
+			Optional().
 			Annotations(entgql.Skip(entgql.SkipMutationCreateInput | entgql.SkipMutationUpdateInput)),
 
 		// Null means "follow the attribute". Set here, this person differs

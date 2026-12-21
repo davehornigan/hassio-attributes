@@ -136,7 +136,8 @@ async function load() {
     }
     attributeValues(first: 500) {
       edges { node {
-        id userID value exposed writable effectiveExposed effectiveWritable
+        id userID value usesDefault exposed writable
+        effectiveExposed effectiveWritable
         attribute { id name }
       } }
     }
@@ -236,36 +237,15 @@ function button(label, onClick, cls = "") {
   return b;
 }
 
-// What one person has of every attribute: their own values, plus the ones
-// they follow because the attribute has a default. The second kind has no
-// row in the database — it is what Home Assistant is being published, which
-// is what this screen is for.
+// What one person has: the attributes somebody gave them, and nothing else.
+// A default is what a row holds when nobody has written a value into it, not
+// a reason for the row to exist — an attribute reaches the people it was
+// given to and no one further.
 function rowsFor(userID) {
-  const mine = new Map(
-    values.filter((v) => v.userID === userID).map((v) => [v.attribute.id, v])
-  );
-  const rows = [];
-  for (const a of attributes) {
-    const v = mine.get(a.id);
-    if (v) {
-      rows.push({ ...v, own: true });
-      continue;
-    }
-    if (a.defaultValue === null || a.defaultValue === undefined) continue;
-    rows.push({
-      id: null,
-      own: false,
-      userID,
-      value: a.defaultValue,
-      exposed: null,
-      writable: null,
-      effectiveExposed: a.exposed !== false,
-      effectiveWritable: a.writable === true,
-      attribute: { id: a.id, name: a.name },
-      attr: a,
-    });
-  }
-  return rows;
+  const byID = new Map(attributes.map((a) => [a.id, a]));
+  return values
+    .filter((v) => v.userID === userID)
+    .map((v) => ({ ...v, attr: byID.get(v.attribute.id) || v.attribute }));
 }
 
 function everybody() {
@@ -284,11 +264,15 @@ function renderValues() {
     .flatMap((userID) => rowsFor(userID))
     .sort((a, b) => (a.userID + a.attr.name).localeCompare(b.userID + b.attr.name));
 
+  if (current !== null && attributes.length) {
+    list.append(button("+ Give an attribute", () => openGiveTo(current), "add-row"));
+  }
+
   if (!rows.length) {
     const p = document.createElement("p");
     p.className = "empty";
     p.textContent = attributes.length
-      ? "Nobody has any of these yet. Give one out, or give it a default."
+      ? "Nobody gave them anything yet."
       : "Nothing here yet. Create the first attribute.";
     list.append(p);
   }
@@ -331,7 +315,7 @@ function renderAttributes() {
     if (a.writable) meta.append(tag("writable"));
     meta.append(textSpan(a.name));
     // Who it reaches, which is the thing a default changes.
-    meta.append(textSpan(reach(a, holders)));
+    meta.append(textSpan(reach(holders)));
     const actions = document.createElement("div");
     actions.className = "row-actions";
     actions.append(button("settings", () => openAttributeEditor(a, row), "link"));
@@ -405,17 +389,11 @@ function renderPeopleScreen() {
   }
 }
 
-// reach says who gets an entity for this attribute, in the words that
-// decide it: a default reaches everybody, otherwise only those given a value.
-function reach(a, holders) {
-  const hasDefault = a.defaultValue !== null && a.defaultValue !== undefined;
-  if (hasDefault) {
-    return holders
-      ? `everybody (${holders} with a value of their own)`
-      : "everybody, by default";
-  }
-  if (!holders) return "nobody yet";
-  return `${holders} ${holders === 1 ? "person" : "people"}`;
+// reach says who has an entity for this attribute. Only the people it was
+// given to: a default decides what their entity shows, never who has one.
+function reach(holders) {
+  if (!holders) return "given to nobody yet";
+  return `given to ${holders} ${holders === 1 ? "person" : "people"}`;
 }
 
 function renderRow(v) {
@@ -429,33 +407,43 @@ function renderRow(v) {
   name.className = "name";
   name.append(iconImg(a.icon), document.createTextNode(a.displayName || titleCase(a.name)));
 
-  if (!v.own) row.classList.add("by-default");
+  // Nobody has written a value here: what Home Assistant shows is the
+  // attribute's default, and it follows that default when it changes.
+  if (v.usesDefault) row.classList.add("by-default");
 
   const meta = document.createElement("div");
   meta.className = "meta";
   meta.append(tag(a.valueType));
-  if (!v.effectiveExposed) meta.append(tag("hidden"));
-  if (v.effectiveWritable) meta.append(tag("writable"));
-  if (v.own && (v.exposed !== null || v.writable !== null)) meta.append(tag("own rules"));
-  meta.append(textSpan(a.name));
-
-  const actions = document.createElement("div");
-  actions.className = "row-actions";
-  if (v.own) {
-    actions.append(button("this person", () => openValueEditor(v, row), "link"));
-    actions.append(button("delete value", () => deleteValue(v), "link danger"));
-  } else {
-    // Nothing of their own to edit or delete yet. Saving the control beside
-    // this row is what gives them a value, and these buttons with it.
+  if (v.usesDefault) {
     const mark = tag("default");
     mark.classList.add("default-tag");
     meta.append(mark);
   }
+  if (!v.effectiveExposed) meta.append(tag("hidden"));
+  if (v.effectiveWritable) meta.append(tag("writable"));
+  if (v.exposed !== null || v.writable !== null) meta.append(tag("own rules"));
+  meta.append(textSpan(a.name));
 
-  left.append(name, meta);
-  if (actions.childElementCount) left.append(actions);
+  const actions = document.createElement("div");
+  actions.className = "row-actions";
+  actions.append(button("this person", () => openValueEditor(v, row), "link"));
+  // Only worth offering when there is a default to go back to, and only
+  // once they have a value of their own to give up.
+  if (!v.usesDefault && hasDefault(a)) {
+    actions.append(button("follow default", () => followDefault(v), "link"));
+  }
+  actions.append(button("take away", () => takeAway(v), "link danger"));
+
+  left.append(name, meta, actions);
+  left.append();
   row.append(left, control(v));
   return row;
+}
+
+// hasDefault says whether the attribute has something to stand in for a
+// value nobody has written.
+function hasDefault(a) {
+  return a.defaultValue !== null && a.defaultValue !== undefined;
 }
 
 function textSpan(text) {
@@ -533,10 +521,10 @@ function control(v) {
       v.value = data[m.name].value;
       save.hidden = true;
       toast("Saved");
-      // A person who was following the attribute's default now holds a
-      // value of their own, with the buttons that come with it: the row has
-      // to be rebuilt rather than just updated in place.
-      if (!v.own) {
+      // The default was standing in until now, and this is the write that
+      // ends that: the row loses its tag and gains the button handing the
+      // question back, so it is rebuilt rather than updated in place.
+      if (v.usesDefault) {
         await load();
         return;
       }
@@ -668,14 +656,33 @@ function fromInput(v, raw) {
   return new Date(raw).toISOString();
 }
 
-// One person's value. The attribute, and everybody else's value of it, stay.
-async function deleteValue(v) {
+// Takes the attribute away from one person. The attribute itself stays, and
+// so does everybody else's copy of it.
+async function takeAway(v) {
   const who = personName(v.userID);
   const what = v.attr.displayName || titleCase(v.attr.name);
-  if (!confirm(`Delete ${who}'s value of "${what}"?\n\nTheir entity disappears from Home Assistant. The attribute stays, and so does everybody else's value of it.`)) return;
+  if (!confirm(`Take "${what}" away from ${who}?\n\nTheir entity disappears from Home Assistant, and the value they hold goes with it. The attribute stays, and so does everybody else's.`)) return;
   try {
     await gql(`mutation($id: ID!) { unassignAttribute(id: $id) { id } }`, { id: v.id });
-    toast(`Deleted ${who}'s value`);
+    toast(`${who} no longer has ${what}`);
+    await load();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+// Gives up this person's own value, so their entity shows the attribute's
+// default again — and keeps up with it when it changes. They still have the
+// attribute: this is the value going, not the row.
+async function followDefault(v) {
+  try {
+    await gql(
+      `mutation($id: ID!) {
+         updateAttributeValue(id: $id, input: {}, clearValue: true) { id }
+       }`,
+      { id: v.id }
+    );
+    toast("Following the default again");
     await load();
   } catch (e) {
     toast(e.message, true);
@@ -1112,6 +1119,7 @@ let editingAttribute = null;
 let editingValue = null;
 let editingPerson = null;
 let giving = null;
+let givingTo = null;
 
 // The description, shared by everybody holding it.
 // Making one is still a dialog: there is no row to slide out of yet.
@@ -1284,9 +1292,52 @@ function openGive(a) {
   body.replaceChildren();
   const taken = values.filter((x) => x.attribute.id === a.id).map((x) => x.userID);
   body.append(
-    text("value", "Starting value", "", a.valueType === "time" ? "21:00:00" : ""),
+    startingValue(a),
     peoplePicker("Who gets it", [], taken)
   );
+  document.getElementById("give").showModal();
+}
+
+// The value everybody starts at. With a default there is something to follow,
+// so leaving it empty is the normal answer and says so; without one there is
+// nothing to publish until somebody types a value, so it is required.
+function startingValue(a) {
+  const field = text("value", "Starting value", "",
+    a.valueType === "time" ? "21:00:00" : "");
+  return withHint(field, hasDefault(a)
+    ? `leave empty to follow the default (${a.defaultValue})`
+    : "required: this attribute has no default to fall back on");
+}
+
+// Gives one person one attribute, from their own screen. The other direction
+// — one attribute to several people — is the button on the attribute itself.
+function openGiveTo(userID) {
+  givingTo = userID;
+  const mine = new Set(rowsFor(userID).map((v) => v.attr.id));
+  const spare = attributes.filter((a) => !mine.has(a.id));
+  document.getElementById("give-title").textContent = `Give ${personName(userID)} an attribute`;
+  const body = document.getElementById("give-fields");
+  body.replaceChildren();
+  if (!spare.length) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = "They already have every attribute there is.";
+    body.append(p);
+    document.getElementById("give").showModal();
+    return;
+  }
+  const picked = spare[0];
+  const chooser = select("attributeID", "Which attribute",
+    spare.map((a) => [a.id, a.displayName || titleCase(a.name)]), picked.id);
+  const value = document.createElement("div");
+  value.append(startingValue(picked));
+  // The hint and the placeholder belong to the attribute chosen, so they
+  // follow the chooser rather than freezing on whatever was first.
+  chooser.querySelector("select").addEventListener("change", (e) => {
+    const a = spare.find((x) => x.id === e.target.value);
+    if (a) value.replaceChildren(startingValue(a));
+  });
+  body.append(chooser, value);
   document.getElementById("give").showModal();
 }
 
@@ -1476,12 +1527,40 @@ async function giveToPeople() {
   const form = readFields("give-fields");
   const userIDs = pickedPeople(document.getElementById("give-fields"));
   if (!userIDs.length) { toast("Pick at least one person", true); return; }
+  await give(a, userIDs, form.value);
+}
+
+// One attribute, picked on this person's own screen.
+async function giveOneTo() {
+  const userID = givingTo;
+  if (!userID) return;
+  const form = readFields("give-fields");
+  const a = attributes.find((x) => x.id === form.attributeID);
+  if (!a) return;
+  await give(a, [userID], form.value);
+}
+
+// give is the one write behind both: an attribute, the people getting it,
+// and what they start at. An empty value hands them the attribute without an
+// answer of their own, which is what following the default means.
+async function give(a, userIDs, typed) {
+  const raw = (typed ?? "").trim();
+  if (!raw && !hasDefault(a)) {
+    toast(`${a.name} has no default, so a starting value is needed`, true);
+    return;
+  }
   try {
     const data = await gql(
       `mutation($input: AssignAttributeInput!) {
          assignAttribute(input: $input) { userID }
        }`,
-      { input: { attributeID: a.id, userIDs, value: initialValue(a.valueType, form.value) } }
+      {
+        input: {
+          attributeID: a.id,
+          userIDs,
+          value: raw ? initialValue(a.valueType, raw) : null,
+        },
+      }
     );
     toast(`Given to ${data.assignAttribute.map((x) => personName(x.userID)).join(", ")}`);
     await load();
@@ -1535,8 +1614,12 @@ document.getElementById("editor").addEventListener("close", (e) => {
 });
 
 document.getElementById("give").addEventListener("close", (e) => {
-  if (e.target.returnValue === "give") giveToPeople();
+  if (e.target.returnValue === "give") {
+    if (giving) giveToPeople();
+    else if (givingTo) giveOneTo();
+  }
   giving = null;
+  givingTo = null;
 });
 
 document.getElementById("sync").addEventListener("click", async (e) => {

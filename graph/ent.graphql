@@ -177,7 +177,7 @@ type AttributeValue implements Node {
   updatedAt: Time!
   userID: String!
   attributeID: ID!
-  jsonValue: Map!
+  jsonValue: Map
   exposed: Boolean
   writable: Boolean
   attribute: Attribute!

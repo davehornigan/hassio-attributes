@@ -178,21 +178,28 @@ func TestKeysAreNeverRewritten(t *testing.T) {
 // null means nobody said: attrs.Exposed and attrs.Writable decide those.
 func ptr(b bool) *bool { return &b }
 
-// A person who was never given a value still gets an entity when the
-// attribute has a default. The state has to say so: a script reading the
-// envelope finds no row id, which is how it tells "nobody set this" from
-// "somebody set it to the same thing".
-func TestADefaultStandsInForAValueNobodySet(t *testing.T) {
+// Being given an attribute and having a value of it are two different
+// things. Somebody given one without a value follows the attribute's
+// default, and the state has to say so: a script reading the envelope sees
+// "default": true, and knows the number it found is the attribute's rather
+// than this person's answer.
+func TestADefaultStandsInUntilTheyWriteTheirOwn(t *testing.T) {
 	a := &ent.Attribute{
 		Name:         "wake_time",
 		ValueType:    attribute.ValueTypeTime,
 		DefaultValue: map[string]interface{}{"value": "07:30:00"},
 		UpdatedAt:    time.Now(),
 	}
-	h := standIn("0870cc52019f46f696e3817c2b27d9d0", a)
+	h := heldValue(&ent.AttributeValue{
+		ID:     uuid.New(),
+		UserID: "0870cc52019f46f696e3817c2b27d9d0",
+	}, a)
 
 	if h.own() {
 		t.Fatal("a default is not the person's own value")
+	}
+	if !h.publishable() {
+		t.Fatal("a default is something to publish")
 	}
 	if got := h.stored()["value"]; got != "07:30:00" {
 		t.Fatalf("stored: got %v, want the attribute's default", got)
@@ -212,8 +219,10 @@ func TestADefaultStandsInForAValueNobodySet(t *testing.T) {
 	if out["default"] != true {
 		t.Errorf("default: got %v, want true", out["default"])
 	}
-	if _, ok := out["id"]; ok {
-		t.Error("id: a default has no row behind it, so it must carry no id")
+	// The row is what gives them the attribute, so a script has something
+	// to write to even before anybody has written anything.
+	if out["id"] == nil {
+		t.Error("id: the row giving them the attribute is still a row")
 	}
 	if out["user_id"] != "0870cc52019f46f696e3817c2b27d9d0" {
 		t.Errorf("user_id: got %v", out["user_id"])
@@ -254,21 +263,36 @@ func TestTheirOwnValueWinsOverTheDefault(t *testing.T) {
 	}
 }
 
-// Whether an attribute reaches people who have no value of their own is the
-// one question the default answers, so it is asked of the attribute alone.
-func TestOnlyAnAttributeWithADefaultReachesEverybody(t *testing.T) {
-	with := &ent.Attribute{DefaultValue: map[string]interface{}{"value": false}}
-	without := &ent.Attribute{}
-	empty := &ent.Attribute{DefaultValue: map[string]interface{}{}}
+// Nothing is published to somebody who was never given the attribute,
+// default or no default: having it is a row, not a house rule.
+func TestAnAttributeNobodyGaveThemIsNotTheirs(t *testing.T) {
+	withDefault := &ent.Attribute{
+		Name:         "wake_time",
+		ValueType:    attribute.ValueTypeTime,
+		DefaultValue: map[string]interface{}{"value": "07:30:00"},
+	}
 
-	if !hasDefault(with) {
-		t.Error("an attribute with a default reaches everybody")
+	h := unbound("0870cc52019f46f696e3817c2b27d9d0", withDefault)
+	if h.bound() {
+		t.Error("nobody gave them this attribute")
 	}
-	if hasDefault(without) {
-		t.Error("an attribute without one reaches only the people holding a value")
+	if h.publishable() {
+		t.Error("an attribute nobody gave them has no entity, default or not")
 	}
-	// A default of false is a default; an empty object is not one.
-	if hasDefault(empty) {
-		t.Error("an empty object is not a default")
+}
+
+// A row with no value and an attribute with no default describes an entity
+// with nothing to show, so there is nothing to publish.
+func TestNoValueAndNoDefaultIsNothingToPublish(t *testing.T) {
+	h := heldValue(&ent.AttributeValue{
+		ID:     uuid.New(),
+		UserID: "0870cc52019f46f696e3817c2b27d9d0",
+	}, &ent.Attribute{Name: "wake_time", ValueType: attribute.ValueTypeTime})
+
+	if !h.bound() {
+		t.Error("they were given the attribute")
+	}
+	if h.publishable() {
+		t.Error("nobody has said what it holds, so there is nothing to publish")
 	}
 }

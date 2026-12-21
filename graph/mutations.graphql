@@ -47,7 +47,17 @@ type Mutation {
     whether Home Assistant may write to it. Null on either means "follow the
     attribute", which is the normal state.
     """
-    updateAttributeValue(id: ID!, input: UpdateAttributeValueInput!): AttributeValue!
+    updateAttributeValue(
+        id: ID!
+        input: UpdateAttributeValueInput!
+        """
+        Takes away this person's own value, so they follow the attribute's
+        default again — and keep following it when it changes. Refused when
+        the attribute has no default, which would leave the entity with
+        nothing to show.
+        """
+        clearValue: Boolean
+    ): AttributeValue!
     """
     Adds delta to a numeric attribute and returns it, in one transaction.
     Not a plain write: reading, adding and writing from a Home Assistant
@@ -122,8 +132,12 @@ input AssignAttributeInput {
     """
     The starting value, shaped by the attribute's type. Refused if it does
     not match, rather than quietly moving the entity to another domain.
+
+    Left out, this person follows the attribute's default until somebody
+    writes a value for them — and keeps following it when it changes. An
+    attribute without a default has nothing to follow, so one is required.
     """
-    value: Any!
+    value: Any
     """
     Where this person differs from the attribute's own rule. Left out, they
     follow it, which is what almost every copy should do.

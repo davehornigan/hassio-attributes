@@ -235,3 +235,41 @@ func TestErrorsNameTypesTheWayPeopleWriteThem(t *testing.T) {
 		t.Errorf("got %q, want it to say it got a string", got)
 	}
 }
+
+// Being given an attribute and having a value of it are two different
+// things. The row is what gives it to somebody; the default is what their
+// entity shows until a value is written into that row, and it keeps showing
+// whatever the default becomes.
+func TestTheDefaultStandsInUntilSomebodyWritesAValue(t *testing.T) {
+	a := &ent.Attribute{DefaultValue: map[string]interface{}{"value": "21:00:00"}}
+	following := &ent.AttributeValue{}
+	deciding := &ent.AttributeValue{JSONValue: map[string]interface{}{"value": "22:30:00"}}
+
+	if got := Stored(following, a)["value"]; got != "21:00:00" {
+		t.Errorf("a row with no value of its own publishes the default, got %v", got)
+	}
+	if OwnValue(following) {
+		t.Error("following the default is not having a value")
+	}
+	if got := Stored(deciding, a)["value"]; got != "22:30:00" {
+		t.Errorf("a value of their own wins over the default, got %v", got)
+	}
+	if !OwnValue(deciding) {
+		t.Error("a written value is theirs")
+	}
+}
+
+// A row with nothing in it and an attribute with no default describe an
+// entity with nothing to show. Saying so here is what keeps it out of Home
+// Assistant rather than publishing an empty state.
+func TestNothingWrittenAndNothingToFallBackOnIsNothing(t *testing.T) {
+	bare := &ent.AttributeValue{}
+
+	if got := Stored(bare, &ent.Attribute{}); len(got) != 0 {
+		t.Errorf("got %v, want nothing to publish", got)
+	}
+	// And an attribute that is not there at all is not a default either.
+	if got := Stored(bare, nil); len(got) != 0 {
+		t.Errorf("got %v, want nothing to publish", got)
+	}
+}

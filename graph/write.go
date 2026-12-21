@@ -9,6 +9,7 @@ import (
 	"github.com/davehornigan/hassio-attributes/ent/attribute"
 	"github.com/davehornigan/hassio-attributes/ent/attributevalue"
 	"github.com/davehornigan/hassio-attributes/ent/user"
+	"github.com/davehornigan/hassio-attributes/internal/attrs"
 	"github.com/davehornigan/hassio-attributes/internal/helpers"
 	"github.com/google/uuid"
 )
@@ -40,13 +41,16 @@ func (r *mutationResolver) setValue(ctx context.Context, userID, attributeName s
 		ForUpdate().
 		Only(ctx)
 	if ent.IsNotFound(err) {
-		return r.firstValue(ctx, tx, userID, attributeName, change)
+		return nil, r.noValue(ctx, tx, userID, attributeName)
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	next, err := change(current.JSONValue)
+	// Their own value if they have written one, otherwise the attribute's
+	// default: a write starts from what the entity currently shows, so
+	// adding five to a default of ten reads as eleven... as fifteen.
+	next, err := change(attrs.Stored(current, current.Edges.Attribute))
 	if err != nil {
 		return nil, err
 	}
@@ -65,44 +69,23 @@ func (r *mutationResolver) setValue(ctx context.Context, userID, attributeName s
 	return updated, nil
 }
 
-// firstValue is what happens when the person has no row for this attribute.
+// noValue is what happens when the person has no row for this attribute.
 //
-// An attribute with a default is published to everybody, so a write from any
-// of them is the moment they stop following it and start holding a value of
-// their own: the row is created, starting from the default so that keys
-// sitting beside the value survive. Without a default the attribute reaches
-// only the people it was given to, and a write from anybody else is the
-// mistake it always was — told apart from a misspelt name, because the two
-// read very differently to whoever is debugging a script.
-func (r *mutationResolver) firstValue(ctx context.Context, tx *ent.Tx, userID, attributeName string, change func(map[string]interface{}) (map[string]interface{}, error)) (*ent.AttributeValue, error) {
-	a, err := tx.Attribute.Query().Where(attribute.Name(attributeName)).Only(ctx)
+// An attribute reaches only the people it was given to, so a write for
+// anybody else is a mistake rather than a way of giving it to them: an
+// entity nobody asked for would appear in Home Assistant, named after a
+// person who was never meant to have it. Told apart from a misspelt
+// attribute name, because the two read very differently to whoever is
+// debugging a script.
+func (r *mutationResolver) noValue(ctx context.Context, tx *ent.Tx, userID, attributeName string) error {
+	_, err := tx.Attribute.Query().Where(attribute.Name(attributeName)).Only(ctx)
 	if ent.IsNotFound(err) {
-		return nil, fmt.Errorf("no attribute called %q", attributeName)
+		return fmt.Errorf("no attribute called %q", attributeName)
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if len(a.DefaultValue) == 0 {
-		return nil, fmt.Errorf("%s does not have %q", r.personName(ctx, userID), attributeName)
-	}
-
-	next, err := change(a.DefaultValue)
-	if err != nil {
-		return nil, err
-	}
-	created, err := tx.AttributeValue.Create().
-		SetUserID(userID).
-		SetAttributeID(a.ID).
-		SetJSONValue(next).
-		Save(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	created.Edges.Attribute = a
-	return created, nil
+	return fmt.Errorf("%s was not given %q; assignAttribute does that", r.personName(ctx, userID), attributeName)
 }
 
 // copyValue keeps the neighbouring keys: a write must not drop whatever sits

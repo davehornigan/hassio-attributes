@@ -26,6 +26,30 @@ func Value(vt attribute.ValueType, stored map[string]interface{}) interface{} {
 	}
 }
 
+// Stored is what one person's copy of an attribute publishes: their own
+// value, or the attribute's default when they have none.
+//
+// Having an attribute and having a value of it are two different things.
+// Somebody given an attribute without a value follows its default, and keeps
+// following it when it changes; the first write of their own is where they
+// stop. Both halves live in different tables, so the choice between them is
+// made in one place rather than at every reader.
+func Stored(v *ent.AttributeValue, a *ent.Attribute) map[string]interface{} {
+	if v != nil && len(v.JSONValue) > 0 {
+		return v.JSONValue
+	}
+	if a != nil {
+		return a.DefaultValue
+	}
+	return nil
+}
+
+// OwnValue says whether what gets published is this person's own, rather
+// than the attribute's default standing in for it.
+func OwnValue(v *ent.AttributeValue) bool {
+	return v != nil && len(v.JSONValue) > 0
+}
+
 // Check reports whether a stored value matches the attribute's declared type.
 // Writing the wrong one would move the entity to another domain in Home
 // Assistant: a boolean is a switch, a number is a number, and the entity id

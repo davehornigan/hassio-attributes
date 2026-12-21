@@ -93,6 +93,12 @@ func main() {
 		log.WithError(err).Fatal("failed splitting the old attributes table")
 	}
 
+	// Having an attribute is a row now, not something a default implies.
+	// Whoever was being published one without a row of their own keeps it.
+	if err := legacy.BindPeopleFollowingDefaults(context.Background(), raw, client, legacyLog); err != nil {
+		log.WithError(err).Fatal("failed giving people the attributes they were following")
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 

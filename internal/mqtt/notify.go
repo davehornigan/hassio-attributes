@@ -29,6 +29,11 @@ type changeEvent struct {
 	// copy of it is republished, which is as many entities as there are
 	// people holding it.
 	AttributeID uuid.UUID `json:"attribute_id,omitempty"`
+	// Users carries everybody a retraction has to reach when it is more
+	// than one. Deleting an attribute takes an entity away from each of
+	// them, and a default reaches further than the rows that exist, so the
+	// people to tell cannot be worked out once the attribute is gone.
+	Users []string `json:"users,omitempty"`
 	// UserChanged is set when the person's own row changed: their name, or
 	// the switch deciding whether anything of theirs is published at all.
 	// Everything of theirs is republished, or retracted.
@@ -99,6 +104,12 @@ func (p *Publisher) applyChange(ctx context.Context, ev changeEvent) {
 		err = p.Reconcile(ctx)
 	case ev.UserChanged:
 		err = p.SyncUser(ctx, ev.UserID)
+	case ev.Deleted && len(ev.Users) > 0:
+		for _, userID := range ev.Users {
+			if err = p.retractKey(ctx, userID, ev.AttributeName); err != nil {
+				break
+			}
+		}
 	case ev.Deleted && ev.AttributeID != uuid.Nil:
 		// The value is gone, but the attribute may have a default that now
 		// stands in for it, so this is a resync rather than a retraction.

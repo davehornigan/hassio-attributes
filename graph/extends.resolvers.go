@@ -28,7 +28,14 @@ func (r *attributeValueResolver) Value(ctx context.Context, obj *ent.AttributeVa
 	if err != nil {
 		return nil, err
 	}
-	return attrs.Value(a.ValueType, obj.JSONValue), nil
+	// What Home Assistant is being published, which is their own value or
+	// the attribute's default standing in for it. usesDefault says which.
+	return attrs.Value(a.ValueType, attrs.Stored(obj, a)), nil
+}
+
+// UsesDefault is the resolver for the usesDefault field.
+func (r *attributeValueResolver) UsesDefault(ctx context.Context, obj *ent.AttributeValue) (bool, error) {
+	return !attrs.OwnValue(obj), nil
 }
 
 // EffectiveExposed is the resolver for the effectiveExposed field.
