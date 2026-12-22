@@ -79,6 +79,105 @@ const DOCS = {
   stateClass: "https://developers.home-assistant.io/docs/core/entity/sensor/#state-classes",
 };
 
+// What Home Assistant takes as a unit beside each device class, read out of
+// its own DEVICE_CLASS_UNITS (core 2026.12.2).
+//
+// A unit the class does not know is not ignored and not corrected: the
+// entity is refused at discovery, and the only sign is a line in the core
+// log — "The unit of measurement `day` is not valid together with device
+// class `duration`" — with nothing whatever on the dashboard.
+// trash_takeout_streak was published that way for as long as it existed.
+//
+// A class missing from this list is one Home Assistant does not constrain:
+// monetary takes "₽", and the binary classes have no units at all. An empty
+// list means the class takes no unit. No unit is always allowed: the check
+// only runs on a unit that is there.
+const UNITS_FOR_CLASS = {
+  absolute_humidity: ["g/m³", "mg/m³"],
+  apparent_power: ["VA", "kVA", "mVA"],
+  aqi: [],
+  area: ["ac", "cm²", "ft²", "ha", "in²", "km²", "mi²", "mm²", "m²", "yd²"],
+  atmospheric_pressure: [
+    "Pa", "atm", "bar", "cbar", "hPa", "inHg", "inH₂O", "kPa", "mPa",
+    "mbar", "mmHg", "psi",
+  ],
+  battery: ["%"],
+  blood_glucose_concentration: ["mg/dL", "mmol/L"],
+  carbon_dioxide: ["ppm"],
+  carbon_monoxide: ["mg/m³", "ppb", "ppm", "μg/m³"],
+  conductivity: ["S/cm", "mS/cm", "μS/cm"],
+  current: ["A", "mA", "μA"],
+  data_rate: [
+    "B/s", "GB/s", "Gbit/s", "GiB/s", "KiB/s", "MB/s", "Mbit/s", "MiB/s",
+    "bit/s", "kB/s", "kbit/s",
+  ],
+  data_size: [
+    "B", "EB", "EiB", "GB", "Gbit", "GiB", "KiB", "MB", "Mbit", "MiB", "PB",
+    "PiB", "TB", "TiB", "YB", "YiB", "ZB", "ZiB", "bit", "kB", "kbit",
+  ],
+  distance: ["cm", "ft", "in", "km", "m", "mi", "mm", "nmi", "yd"],
+  duration: ["d", "h", "min", "ms", "s", "μs"],
+  energy: [
+    "GJ", "GWh", "Gcal", "J", "MJ", "MWh", "Mcal", "TWh", "Wh", "cal", "kJ",
+    "kWh", "kcal", "mWh", "thm",
+  ],
+  energy_distance: ["Wh/km", "kWh/100km", "km/kWh", "mi/kWh"],
+  energy_storage: [
+    "GJ", "GWh", "Gcal", "J", "MJ", "MWh", "Mcal", "TWh", "Wh", "cal", "kJ",
+    "kWh", "kcal", "mWh", "thm",
+  ],
+  frequency: ["GHz", "Hz", "MHz", "kHz", "mHz"],
+  gas: ["CCF", "L", "MCF", "ft³", "m³"],
+  humidity: ["%"],
+  illuminance: ["lx"],
+  irradiance: ["BTU/(h⋅ft²)", "W/m²"],
+  moisture: ["%"],
+  nitrogen_dioxide: ["ppb", "ppm", "μg/m³"],
+  nitrogen_monoxide: ["ppb", "μg/m³"],
+  nitrous_oxide: ["μg/m³"],
+  ozone: ["ppb", "ppm", "μg/m³"],
+  ph: [],
+  pm1: ["μg/m³"],
+  pm10: ["μg/m³"],
+  pm25: ["μg/m³"],
+  pm4: ["μg/m³"],
+  power: ["GW", "MW", "TW", "W", "kW", "mW"],
+  power_factor: ["%"],
+  precipitation: ["cm", "in", "mm"],
+  precipitation_intensity: ["in/d", "in/h", "mm/d", "mm/h"],
+  pressure: [
+    "Pa", "atm", "bar", "cbar", "hPa", "inHg", "inH₂O", "kPa", "mPa",
+    "mbar", "mmHg", "psi",
+  ],
+  radon: ["Bq/m³", "pCi/L"],
+  reactive_energy: ["kvarh", "varh"],
+  reactive_power: ["kvar", "mvar", "var"],
+  signal_strength: ["dB", "dBm"],
+  sound_pressure: ["dB", "dBA"],
+  speed: [
+    "Beaufort", "ft/s", "in/d", "in/h", "in/s", "km/h", "kn", "m/min",
+    "m/s", "mm/d", "mm/h", "mm/s", "mph",
+  ],
+  sulphur_dioxide: ["ppb", "μg/m³"],
+  temperature: ["K", "°C", "°F"],
+  temperature_delta: ["K", "°C", "°F"],
+  volatile_organic_compounds: ["mg/m³", "μg/m³"],
+  volatile_organic_compounds_parts: ["ppb", "ppm"],
+  voltage: ["MV", "V", "kV", "mV", "μV"],
+  volume: ["CCF", "L", "MCF", "fl. oz.", "ft³", "gal", "mL", "m³"],
+  volume_flow_rate: [
+    "L/h", "L/min", "L/s", "ft³/min", "gal/d", "gal/h", "gal/min", "mL/s",
+    "m³/h", "m³/min", "m³/s",
+  ],
+  volume_storage: ["CCF", "L", "MCF", "fl. oz.", "ft³", "gal", "mL", "m³"],
+  water: ["CCF", "L", "MCF", "ft³", "gal", "m³"],
+  weight: ["g", "kg", "lb", "mg", "oz", "st", "μg"],
+  wind_direction: ["°"],
+  wind_speed: [
+    "Beaufort", "ft/s", "in/s", "km/h", "kn", "m/min", "m/s", "mm/s", "mph",
+  ],
+};
+
 const NO_CLASS_BECAUSE = {
   string: "A string is published as plain text, and only an enum sensor takes a class.",
 };
@@ -890,6 +989,50 @@ function withDocs(field, name, href) {
   return field;
 }
 
+// The unit, next to what the device class will accept as one.
+//
+// A class with a vocabulary offers it, the way device_class itself does,
+// instead of taking whatever is typed and letting Home Assistant refuse the
+// entity in silence. A class it does not constrain keeps the free text box:
+// "₽" is a unit, and no list has it.
+//
+// What is already stored is kept either way, under a heading saying what
+// Home Assistant makes of it — an attribute does not quietly lose its unit
+// by having its editor opened.
+function unitField(value, deviceClass) {
+  const wrap = document.createElement("div");
+  wrap.dataset.field = "unit";
+  const stored = value ?? "";
+  const allowed = deviceClass ? UNITS_FOR_CLASS[deviceClass] : undefined;
+
+  if (allowed === undefined) {
+    const field = text("unit", "Unit", stored, "₽");
+    if (deviceClass) withHint(field, `${deviceClass} takes any unit.`);
+    wrap.append(field);
+    return wrap;
+  }
+
+  const options = [["", "none"], ...allowed.map((u) => [u, u])];
+  if (stored && !allowed.includes(stored)) {
+    options.push({
+      label: `Refused beside ${deviceClass}`,
+      options: [[stored, stored]],
+    });
+  }
+  const field = select("unit", "Unit", options, stored);
+  withHint(field, allowed.length
+    ? `${deviceClass} takes ${orOneOf(allowed)}, or no unit at all.`
+    : `${deviceClass} takes no unit.`);
+  wrap.append(field);
+  return wrap;
+}
+
+// "d, h, min, ms, s or μs" — a sentence, because the hint is one.
+function orOneOf(items) {
+  if (items.length < 2) return items.join("");
+  return `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`;
+}
+
 // The device classes this type can carry, and nothing else.
 function deviceClassField(valueType, value) {
   const wrap = document.createElement("div");
@@ -1184,33 +1327,21 @@ function openAttributeEditor(a, row) {
 }
 
 function fillAttributeFields(fields, a) {
+  const type = a ? a.valueType : "string";
+
+  // What it is comes first. The type decides which Home Assistant component
+  // the attribute becomes, and with it which of the fields below mean
+  // anything — a bool has no unit, only a number has bounds. Asked at the
+  // bottom, it was the question that settled the answers above it.
   if (!a) {
     const note = document.createElement("p");
     note.className = "meta wide";
     note.textContent = "The attribute itself. Pick who gets it at the bottom.";
-    fields.append(note);
+    fields.append(note, select("valueType", "Type", TYPES.map((t) => [t, t]), "string"));
   }
 
-  const type = a ? a.valueType : "string";
   fields.append(
-    text("displayName", "Display name", a?.displayName ?? "", "how Home Assistant shows it"),
-    text("unit", "Unit", a?.unit ?? "", "₽"),
-    deviceClassField(type, a?.deviceClass),
-    stateClassField(a?.stateClass),
-    text("entitySlug", "entity_id suffix", a?.entitySlug ?? ""),
-    number("valueMin", "Minimum", a?.valueMin),
-    number("valueMax", "Maximum", a?.valueMax),
-    number("valueStep", "Step", a?.valueStep),
-    flagField("exposed", "Published to HA", a ? a.exposed : null, true, "everything is published unless said otherwise"),
-    flagField("writable", "Writable from HA", a ? a.writable : null, false, "Home Assistant cannot write it back"),
-    defaultField(type, a ? a.defaultValue : null)
-  );
-  const reachNote = document.createElement("p");
-  reachNote.className = "meta wide";
-  reachNote.textContent =
-    "With a default, everybody gets this attribute and sees the default until they change it. Without one, only the people it is given to.";
-  fields.append(reachNote);
-  fields.append(iconField(a?.icon));
+    text("displayName", "Display name", a?.displayName ?? "", "how Home Assistant shows it"));
 
   // The name follows the display name until somebody edits it themselves,
   // and then it is theirs: nothing typed on purpose gets overwritten. It
@@ -1231,8 +1362,25 @@ function fillAttributeFields(fields, a) {
       if (!typedByHand) nameInput.value = attributeName(shown.value);
     });
 
-    fields.append(nameField, select("valueType", "Type", TYPES.map((t) => [t, t]), "string"));
+    fields.append(nameField);
   }
+
+  fields.append(
+    unitField(a?.unit, a?.deviceClass),
+    deviceClassField(type, a?.deviceClass),
+    stateClassField(a?.stateClass),
+    text("entitySlug", "entity_id suffix", a?.entitySlug ?? ""),
+    boundsField(type, a),
+    flagField("exposed", "Published to HA", a ? a.exposed : null, true, "everything is published unless said otherwise"),
+    flagField("writable", "Writable from HA", a ? a.writable : null, false, "Home Assistant cannot write it back"),
+    defaultField(type, a ? a.defaultValue : null)
+  );
+  const reachNote = document.createElement("p");
+  reachNote.className = "meta wide";
+  reachNote.textContent =
+    "With a default, everybody gets this attribute and sees the default until they change it. Without one, only the people it is given to.";
+  fields.append(reachNote);
+  fields.append(iconField(a?.icon));
 
   if (!a) {
     fields.append(
@@ -1241,23 +1389,65 @@ function fillAttributeFields(fields, a) {
     );
   }
 
-  // Both classes belong to the type that was picked when they were chosen.
-  // Carrying either across a type change is how an attribute ends up with a
-  // class its new platform refuses, so the type picker clears them both and
-  // offers the new type's vocabulary instead.
+  // Which units exist at all is the device class's business, so the unit is
+  // redrawn whenever the class changes. The listener is attached again each
+  // time, because the class picker is replaced rather than refilled.
+  const followClass = () => {
+    const picker = fields.querySelector('select[name="deviceClass"]');
+    if (!picker) return;
+    picker.addEventListener("change", () => redrawUnit(fields, picker.value));
+  };
+  followClass();
+
+  // Everything the type decided is drawn again when the type changes. Both
+  // classes belong to the type they were picked under — carrying one across
+  // is how an attribute ends up with a class its new platform refuses — and
+  // the bounds and the default belong to it just as much.
   const typePicker = fields.querySelector('select[name="valueType"]');
   if (typePicker) {
     typePicker.addEventListener("change", () => {
       fields.querySelector('[data-field="deviceClass"]')
         .replaceWith(deviceClassField(typePicker.value, ""));
+      followClass();
+      redrawUnit(fields, "");
       fields.querySelector('[data-field="stateClass"]').replaceWith(stateClassField(""));
+      fields.querySelector('[data-field="bounds"]')
+        .replaceWith(boundsField(typePicker.value, null));
       // The default is read as the old type's shape; a time default under a
       // number attribute would be refused on save.
       const oldDefault = fields.querySelector('[name="defaultValue"]').closest("label");
       oldDefault.replaceWith(defaultField(typePicker.value, null));
     });
   }
+}
 
+// Minimum, maximum and step: the bounds of a number entity, and nothing
+// else has them. Home Assistant takes all three only from a writable
+// number; on a time or a bool there was nowhere for them to go, and three
+// empty boxes asking for a step on a sick_leave switch said otherwise.
+function boundsField(valueType, a) {
+  const wrap = document.createElement("div");
+  wrap.dataset.field = "bounds";
+  if (valueType !== "number") return wrap;
+  wrap.append(
+    number("valueMin", "Minimum", a?.valueMin),
+    number("valueMax", "Maximum", a?.valueMax),
+    number("valueStep", "Step", a?.valueStep)
+  );
+  const why = document.createElement("p");
+  why.className = "meta hint";
+  why.textContent = "Reach Home Assistant only while the attribute is writable.";
+  wrap.append(why);
+  return wrap;
+}
+
+// Redraws the unit beside a class it has to fit. What was typed is carried
+// over rather than cleared: a unit that fits both classes should survive the
+// change, and one that fits neither is better shown than dropped.
+function redrawUnit(fields, deviceClass) {
+  const box = fields.querySelector('[data-field="unit"]');
+  const typed = box.querySelector('[name="unit"]');
+  box.replaceWith(unitField(typed ? typed.value : "", deviceClass));
 }
 
 // One person's own settings. The switch here is above everything else: off,
@@ -1461,7 +1651,11 @@ async function saveAttribute(rootID = "editor-fields") {
   const defaultValue = form.defaultValue === "" ? null : typedValue(type, form.defaultValue);
   const settings = {};
   for (const key of TEXTISH) if (form[key]) settings[key] = form[key];
-  for (const key of NUMBERISH) if (form[key] !== null) settings[key] = form[key];
+  // A bound the form did not draw at all is not a bound somebody cleared:
+  // only a number has them, and the other types never show the fields.
+  for (const key of NUMBERISH) {
+    if (form[key] !== null && form[key] !== undefined) settings[key] = form[key];
+  }
   for (const key of ["exposed", "writable"]) if (form[key] !== null) settings[key] = form[key];
 
   try {

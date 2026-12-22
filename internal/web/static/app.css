@@ -203,6 +203,10 @@ dialog h2 { margin: 0 0 1rem; font-size: 1.05rem; }
 .grid { display: grid; gap: .6rem; }
 .grid label { display: grid; gap: .25rem; font-size: .82rem; color: var(--muted); }
 .grid .pair { display: flex; gap: 1rem; align-items: center; }
+/* The bounds come and go together with the type that has them, so they are
+   one box in the form's grid and keep the same rhythm inside it. */
+.grid [data-field="bounds"] { display: grid; gap: .6rem; }
+.grid [data-field="bounds"]:empty { display: none; }
 menu { display: flex; justify-content: flex-end; gap: .5rem; padding: 1.1rem 0 0; margin: 0; }
 
 #toast {
