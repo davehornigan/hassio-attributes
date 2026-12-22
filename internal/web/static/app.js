@@ -280,7 +280,14 @@ function renderValues() {
   for (const v of rows) list.append(renderRow(v));
 }
 
-// The attributes themselves: one row each, however many people hold them.
+// The attributes themselves: one row each, however many people hold them,
+// gathered under the type they are published as.
+//
+// The type is what makes two attributes behave alike — it decides the Home
+// Assistant component, which device classes fit, and what a value may even
+// say — so it is the one grouping that tells a reader something the names
+// do not. Flat, the list was a heap in which sleep_time sat between
+// sick_leave and trash_takeout_streak for no reason but the alphabet.
 function renderAttributes() {
   const list = document.getElementById("list");
   list.replaceChildren();
@@ -294,44 +301,72 @@ function renderAttributes() {
     return;
   }
 
-  const sorted = [...attributes].sort((a, b) => a.name.localeCompare(b.name));
-  for (const a of sorted) {
-    const holders = values.filter((v) => v.attribute.id === a.id).length;
-    const row = document.createElement("div");
-    row.className = "row";
-    if (a.exposed === false) row.classList.add("hidden-entity");
-
-    const left = document.createElement("div");
-    const name = document.createElement("div");
-    name.className = "name";
-    name.append(iconImg(a.icon), document.createTextNode(a.displayName || titleCase(a.name)));
-
-    const meta = document.createElement("div");
-    meta.className = "meta";
-    meta.append(tag(a.valueType));
-    if (a.unit) meta.append(tag(a.unit));
-    if (a.deviceClass) meta.append(tag(a.deviceClass));
-    if (a.exposed === false) meta.append(tag("hidden"));
-    if (a.writable) meta.append(tag("writable"));
-    meta.append(textSpan(a.name));
-    // Who it reaches, which is the thing a default changes.
-    meta.append(textSpan(reach(holders)));
-    const actions = document.createElement("div");
-    actions.className = "row-actions";
-    actions.append(button("settings", () => openAttributeEditor(a, row), "link"));
-    actions.append(button("give to…", () => openGive(a), "link"));
-    actions.append(button("delete attribute", () => deleteAttribute(a), "link danger"));
-
-    left.append(name, meta, actions);
-
-    const right = document.createElement("div");
-    right.className = "control";
-    if (a.defaultValue !== null && a.defaultValue !== undefined) {
-      right.append(tag(`default ${a.defaultValue}`));
-    }
-    row.append(left, right);
-    list.append(row);
+  for (const [type, group] of byValueType(attributes)) {
+    const heading = document.createElement("h2");
+    heading.className = "section";
+    heading.textContent = `${type} (${group.length})`;
+    list.append(heading);
+    for (const a of group) list.append(attributeRow(a));
   }
+}
+
+// byValueType gathers the attributes under their type, in the order the
+// editor offers the types rather than alphabetically: bool before string is
+// the order somebody creating an attribute already read, and nothing about
+// the words themselves says which comes first.
+//
+// A type nobody uses gets no heading at all, and one the editor no longer
+// offers — "auto", from before the type was spelled out — comes last, where
+// it reads as the leftover it is.
+function byValueType(all) {
+  const groups = new Map();
+  for (const a of [...all].sort((x, y) => x.name.localeCompare(y.name))) {
+    const type = a.valueType || "auto";
+    if (!groups.has(type)) groups.set(type, []);
+    groups.get(type).push(a);
+  }
+  const offered = TYPES.filter((t) => groups.has(t));
+  const leftovers = [...groups.keys()].filter((t) => !TYPES.includes(t)).sort();
+  return [...offered, ...leftovers].map((t) => [t, groups.get(t)]);
+}
+
+// One attribute, as it reads on the screen that lists them. The type is not
+// among its tags: the heading above the row already said it.
+function attributeRow(a) {
+  const holders = values.filter((v) => v.attribute.id === a.id).length;
+  const row = document.createElement("div");
+  row.className = "row";
+  if (a.exposed === false) row.classList.add("hidden-entity");
+
+  const left = document.createElement("div");
+  const name = document.createElement("div");
+  name.className = "name";
+  name.append(iconImg(a.icon), document.createTextNode(a.displayName || titleCase(a.name)));
+
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  if (a.unit) meta.append(tag(a.unit));
+  if (a.deviceClass) meta.append(tag(a.deviceClass));
+  if (a.exposed === false) meta.append(tag("hidden"));
+  if (a.writable) meta.append(tag("writable"));
+  meta.append(textSpan(a.name));
+  // Who it reaches, which is the thing a default changes.
+  meta.append(textSpan(reach(holders)));
+  const actions = document.createElement("div");
+  actions.className = "row-actions";
+  actions.append(button("settings", () => openAttributeEditor(a, row), "link"));
+  actions.append(button("give to…", () => openGive(a), "link"));
+  actions.append(button("delete attribute", () => deleteAttribute(a), "link danger"));
+
+  left.append(name, meta, actions);
+
+  const right = document.createElement("div");
+  right.className = "control";
+  if (a.defaultValue !== null && a.defaultValue !== undefined) {
+    right.append(tag(`default ${a.defaultValue}`));
+  }
+  row.append(left, right);
+  return row;
 }
 
 // The people themselves, and the one switch that decides whether anything
