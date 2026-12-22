@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"github.com/davehornigan/hassio-attributes/pkg/config"
 	"github.com/gofiber/fiber/v2/middleware/adaptor"
@@ -22,6 +23,7 @@ import (
 	"github.com/vektah/gqlparser/v2/gqlerror"
 
 	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
 	_ "github.com/lib/pq"
 
 	"github.com/davehornigan/hassio-attributes/ent"
@@ -59,11 +61,22 @@ func main() {
 	log.SetOutput(os.Stdout)
 	log.SetLevel(logrus.DebugLevel)
 
-	// Connect to PostgreSQL
-	client, err := ent.Open(dialect.Postgres, dbCfg.GetDsnString())
+	// Connect to PostgreSQL.
+	//
+	// The pool is bounded on purpose. Postgres here is shared with every
+	// other service in the house and hands out a few dozen connection slots
+	// in all; an unbounded pool times three replicas means one page load,
+	// which resolves a field per row, can take the lot and leave the rest of
+	// the house unable to connect. Queries wait for a connection instead,
+	// which is the slower failure and the recoverable one.
+	db, err := sql.Open("postgres", dbCfg.GetDsnString())
 	if err != nil {
 		log.WithError(err).Fatal("failed to connect to database")
 	}
+	db.SetMaxOpenConns(8)
+	db.SetMaxIdleConns(4)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+	client := ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db)))
 	defer client.Close()
 
 	// Every clock is stored in UTC, whichever zone it arrived in. Registered

@@ -220,9 +220,11 @@ func distinct(ids []string) []string {
 // said "not published" about an attribute that is, and nothing in the answer
 // showed it had guessed.
 type attributeCache struct {
-	mu     sync.Mutex
-	byID   map[uuid.UUID]*ent.Attribute
-	people map[string]*ent.User
+	mu         sync.Mutex
+	byID       map[uuid.UUID]*ent.Attribute
+	people     map[string]*ent.User
+	readAttrs  bool
+	readPeople bool
 }
 
 type attributeCacheKey struct{}
@@ -237,55 +239,88 @@ func WithAttributeCache(ctx context.Context) context.Context {
 	})
 }
 
-// personOf reads the person a value belongs to, for the switch deciding
-// whether anything of theirs is published at all. Missing is an answer in
-// itself: somebody with no row in users has not been synced, and undecided
-// means not published.
-func (r *attributeValueResolver) personOf(ctx context.Context, v *ent.AttributeValue) (*ent.User, error) {
-	cache, _ := ctx.Value(attributeCacheKey{}).(*attributeCache)
-	if cache != nil {
-		cache.mu.Lock()
-		hit, ok := cache.people[v.UserID]
-		cache.mu.Unlock()
-		if ok {
-			return hit, nil
-		}
-	}
-	u, err := r.Client.User.Query().Where(user.ExternalID(v.UserID)).Only(ctx)
-	if ent.IsNotFound(err) {
-		u = nil
-	} else if err != nil {
-		return nil, err
-	}
-	if cache != nil {
-		cache.mu.Lock()
-		cache.people[v.UserID] = u
-		cache.mu.Unlock()
-	}
-	return u, nil
-}
-
 // attributeOf reads the description a value belongs to, whole.
 func (r *attributeValueResolver) attributeOf(ctx context.Context, v *ent.AttributeValue) (*ent.Attribute, error) {
 	cache, _ := ctx.Value(attributeCacheKey{}).(*attributeCache)
-	if cache != nil {
-		cache.mu.Lock()
-		hit, ok := cache.byID[v.AttributeID]
-		cache.mu.Unlock()
-		if ok {
-			return hit, nil
-		}
+	if cache == nil {
+		return r.Client.Attribute.Get(ctx, v.AttributeID)
 	}
+
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if !cache.readAttrs {
+		// Every attribute at once, under the lock, rather than one per row
+		// as the rows ask for them. gqlgen resolves fields concurrently, so
+		// a lazy read means thirty queries starting together and thirty
+		// connections with them — which is how a page load can empty a
+		// shared Postgres. There are a dozen attributes in all.
+		all, err := r.Client.Attribute.Query().All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range all {
+			cache.byID[a.ID] = a
+		}
+		cache.readAttrs = true
+	}
+	if hit, ok := cache.byID[v.AttributeID]; ok {
+		return hit, nil
+	}
+	// Written between the read above and now.
 	a, err := r.Client.Attribute.Get(ctx, v.AttributeID)
 	if err != nil {
 		return nil, err
 	}
-	if cache != nil {
-		cache.mu.Lock()
-		cache.byID[v.AttributeID] = a
-		cache.mu.Unlock()
-	}
+	cache.byID[a.ID] = a
 	return a, nil
+}
+
+// personOf is the person a value belongs to, read once per request for the
+// same reason as the attribute above: their own switch decides whether any
+// of this reaches Home Assistant, so every row asks for them.
+func (r *attributeValueResolver) personOf(ctx context.Context, v *ent.AttributeValue) (*ent.User, error) {
+	cache, _ := ctx.Value(attributeCacheKey{}).(*attributeCache)
+	if cache == nil {
+		return onePerson(ctx, r.Client, v.UserID)
+	}
+
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if !cache.readPeople {
+		all, err := r.Client.User.Query().All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, u := range all {
+			cache.people[u.ExternalID] = u
+		}
+		cache.readPeople = true
+	}
+	if hit, ok := cache.people[v.UserID]; ok {
+		return hit, nil
+	}
+	// Somebody holding a value who has never been synced from Home
+	// Assistant. Nil is an answer, so it is remembered as one.
+	u, err := onePerson(ctx, r.Client, v.UserID)
+	if err != nil {
+		return nil, err
+	}
+	cache.people[v.UserID] = u
+	return u, nil
+}
+
+// onePerson reads one person by the id every topic and mutation addresses
+// them with. Missing is not an error: a value can be written for somebody the
+// person sync has not reached yet.
+func onePerson(ctx context.Context, client *ent.Client, userID string) (*ent.User, error) {
+	u, err := client.User.Query().Where(user.ExternalID(userID)).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
 }
 
 // findAttribute reads the attribute an assignment is about, by id or by name.
